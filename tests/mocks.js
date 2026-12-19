@@ -2,9 +2,9 @@
  * Chỉ mô phỏng đúng phần API mà Code.gs dùng. Biến window.__mock giữ trạng thái để test kiểm tra. */
 (function () {
   'use strict';
-  const M = (window.__mock = { sheets: {}, props: {}, mails: [], events: {}, tasklists: {}, triggers: [], seq: 0 });
+  const M = (window.__mock = { sheets: {}, props: {}, mails: [], events: {}, triggers: [], seq: 0 });
   M.reset = function () {
-    M.sheets = {}; M.props = {}; M.mails = []; M.events = {}; M.tasklists = {}; M.triggers = []; M.seq = 0;
+    M.sheets = {}; M.props = {}; M.mails = []; M.events = {}; M.triggers = []; M.seq = 0;
   };
   const id = (p) => p + '_' + (++M.seq);
 
@@ -120,24 +120,6 @@
       getEventById: (i) => (M.events[i] ? { deleteEvent: () => { delete M.events[i]; } } : null),
     }),
   };
-
-  /* ---------- Google Tasks (advanced service) ---------- */
-  window.Tasks = {
-    Tasklists: {
-      list: () => ({ items: Object.values(M.tasklists).map((l) => ({ id: l.id, title: l.title })) }),
-      get: (i) => { if (!M.tasklists[i]) throw new Error('Not found'); return { id: i, title: M.tasklists[i].title }; },
-      insert: (o) => { const i = id('tl'); M.tasklists[i] = { id: i, title: o.title, items: {} }; return { id: i, title: o.title }; },
-    },
-    Tasks: {
-      insert: (o, listId) => {
-        if (!M.tasklists[listId]) throw new Error('Không có tasklist');
-        if (!/^\d{4}-\d{2}-\d{2}T00:00:00\.000Z$/.test(o.due)) throw new Error('due sai định dạng: ' + o.due);
-        const i = id('task'); M.tasklists[listId].items[i] = Object.assign({ id: i }, o); return { id: i };
-      },
-      remove: (listId, i) => { delete M.tasklists[listId].items[i]; },
-    },
-  };
-  M.allTasks = () => Object.values(M.tasklists).flatMap((l) => Object.values(l.items));
 
   /* ---------- Script / Drive / Utilities ---------- */
   window.ScriptApp = {

@@ -16,7 +16,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Montserrat:wght@700;800;900&family=Roboto:wght@400;500;700&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="assets/style.css?v=6">
+<link rel="stylesheet" href="assets/style.css?v=7">
 </head>
 <body>
 <header class="topbar">
@@ -50,7 +50,6 @@
     <div class="links">
       <a target="_blank" rel="noopener" href="https://amis.misa.vn/tool-tinh-thue-tncn/"><span>🧮</span>Tính thuế MISA</a>
       <a target="_blank" rel="noopener" href="https://calendar.google.com/calendar/u/0/r"><span>📅</span>Calendar</a>
-      <a target="_blank" rel="noopener" id="ql-keep" href="https://keep.google.com/#home"><span>💡</span>Keep</a>
       <a target="_blank" rel="noopener" id="ql-sheet" href="#caidat"><span>📊</span>Sheet dữ liệu</a>
       <a target="_blank" rel="noopener" href="https://canhan.gdt.gov.vn/"><span>🏛️</span>eTax</a>
     </div>
@@ -77,38 +76,36 @@
       </div>
     </div>
 
-    <div class="stats">
-      <div class="stat"><span>Chịu thuế (sau BH)</span><b id="s-net">0 đ</b></div>
-      <div class="stat"><span>Thuế ước tính năm</span><b id="s-tax">0 đ</b></div>
-      <div class="stat"><span>Đã bị khấu trừ</span><b id="s-withheld">0 đ</b></div>
-      <div class="stat"><span id="s-balance-label">Phải nộp thêm</span><b id="s-balance">0 đ</b></div>
-      <div class="stat"><span>Không chịu thuế</span><b id="s-exempt">0 đ</b></div>
-      <div class="stat"><span>Kinh doanh / 1 tỷ</span><b id="s-biz">0 đ</b><div class="bar thin"><i id="biz-bar"></i></div></div>
-    </div>
-
     <div class="card">
-      <h2 class="card-title">Nhập khoản thu nhập</h2>
       <form id="income-form" class="form" autocomplete="off" novalidate>
-        <div class="seg" role="radiogroup" aria-label="Loại thu nhập">
-          <label><input type="radio" name="category" value="luong" checked><span><b>Lương / có HĐ</b><small>Công ty</small></span></label>
-          <label><input type="radio" name="category" value="vanglai"><span><b>Vãng lai</b><small>Không HĐ / HĐ &lt; 3 tháng</small></span></label>
-          <label><input type="radio" name="category" value="kinhdoanh"><span><b>Freelance</b><small>Tự làm, kinh doanh</small></span></label>
-          <label><input type="radio" name="category" value="mienthue"><span><b>Không chịu thuế</b><small>Người thân cho, lãi…</small></span></label>
+        <label class="f">Số tiền nhận (trước thuế)
+          <input name="amount" class="big" inputmode="decimal" enterkeyhint="done" placeholder="VD: 12.5tr hoặc 500k" required></label>
+        <div class="chips fit" role="radiogroup" aria-label="Loại thu nhập">
+          <label><input type="radio" name="category" value="luong" checked><span>Lương</span></label>
+          <label><input type="radio" name="category" value="vanglai"><span>Vãng lai</span></label>
+          <label><input type="radio" name="category" value="kinhdoanh"><span>Freelance</span></label>
+          <label><input type="radio" name="category" value="mienthue"><span>Không thuế</span></label>
         </div>
-        <label class="f">Số tiền (trước thuế)
-          <input name="amount" inputmode="decimal" enterkeyhint="next" placeholder="12.500.000 hoặc 12.5tr" required></label>
-        <label class="f">Nội dung
-          <input name="content" enterkeyhint="next" placeholder="VD: Thù lao dự án T12" required></label>
-        <div class="row2">
-          <label class="f">Ngày nhận<input name="date" type="date" required></label>
-          <label class="f">Thuế đã bị trừ<input name="withheld" inputmode="decimal" placeholder="0"></label>
-        </div>
-        <label class="f" data-show="luong">Bảo hiểm bắt buộc đã trừ
-          <input name="insurance" inputmode="decimal" placeholder="0"></label>
         <p class="hint" id="income-hint"></p>
-        <button type="submit" class="btn btn-primary btn-block">Lưu thu nhập</button>
+        <input name="content" enterkeyhint="done" placeholder="Ghi chú (không bắt buộc)" aria-label="Nội dung">
+        <details class="more" id="income-more">
+          <summary id="income-more-sum">Hôm nay</summary>
+          <div class="row2">
+            <label class="f">Ngày nhận<input name="date" type="date" required></label>
+            <label class="f">Thuế đã bị trừ<input name="withheld" inputmode="decimal" placeholder="0"></label>
+          </div>
+          <label class="f" data-show="luong">Bảo hiểm bắt buộc đã trừ<input name="insurance" inputmode="decimal" placeholder="0"></label>
+        </details>
+        <button type="submit" class="btn btn-primary btn-block">Lưu</button>
       </form>
     </div>
+
+    <div class="stats">
+      <div class="stat"><span>Thuế cả năm</span><b id="s-tax">0 đ</b></div>
+      <div class="stat"><span>Đã bị trừ</span><b id="s-withheld">0 đ</b></div>
+      <div class="stat"><span id="s-balance-label">Phải nộp thêm</span><b id="s-balance">0 đ</b></div>
+    </div>
+    <p class="hint extra" id="s-extra"></p>
 
     <div class="card">
       <h2 class="card-title">Lịch sử <small id="income-count"></small></h2>
@@ -135,8 +132,7 @@
 
     <div class="card">
       <form id="task-form" class="form" autocomplete="off" novalidate>
-        <label class="f">Tên công việc
-          <input name="title" enterkeyhint="done" placeholder="VD: Gặp anh Minh bàn hợp đồng" required></label>
+        <input name="title" class="big" enterkeyhint="done" placeholder="Việc gì? VD: Gặp anh Minh" aria-label="Tên công việc" required>
 
         <div class="chips" role="radiogroup" aria-label="Loại việc">
           <label><input type="radio" name="type" value="cong-viec" checked><span>💼 Công việc</span></label>
@@ -148,36 +144,31 @@
           <label><input type="radio" name="type" value="tiec-tung"><span>🥂 Tiệc tùng</span></label>
         </div>
 
-        <div class="row2">
-          <label class="f">Ngày<input name="date" type="date" required></label>
-          <label class="f" data-time>Giờ<input name="time" type="time" value="09:00"></label>
+        <div class="quick" role="group" aria-label="Chọn nhanh ngày">
+          <button type="button" data-day="0">Hôm nay</button>
+          <button type="button" data-day="1">Ngày mai</button>
+          <label class="qd-all"><input type="checkbox" name="allDay"><span>Cả ngày</span></label>
         </div>
         <div class="row2">
+          <label class="f">Ngày<input name="date" type="date" required></label>
+          <label class="f" data-time>Giờ<input name="time" type="time"></label>
+        </div>
+
+        <details class="more">
+          <summary>Thời lượng, địa điểm, ghi chú</summary>
           <label class="f" data-time>Thời lượng
             <select name="duration">
               <option value="30">30 phút</option><option value="60" selected>1 giờ</option>
               <option value="90">1,5 giờ</option><option value="120">2 giờ</option>
               <option value="180">3 giờ</option><option value="240">4 giờ</option><option value="480">8 giờ</option>
             </select></label>
-          <label class="switch"><input type="checkbox" name="allDay"><span></span>Cả ngày</label>
-        </div>
-
-        <details class="more">
-          <summary>Thêm địa điểm, ghi chú</summary>
           <label class="f">Địa điểm<input name="location" placeholder="VD: Phòng B304"></label>
           <label class="f">Ghi chú<textarea name="note" rows="2" placeholder="Chuẩn bị gì, gặp ai…"></textarea></label>
         </details>
 
-        <fieldset class="dest">
-          <legend>Gắn vào đâu?</legend>
-          <label><input type="checkbox" name="toCalendar" checked><span><b>📅 Google Calendar</b><small>Sự kiện trên lịch</small></span></label>
-          <label><input type="checkbox" name="toKeep" checked><span><b>💡 Google Keep</b><small>Ghi vào DAILY TASK</small></span></label>
-        </fieldset>
-        <p class="hint">📧 Mail nhắc gửi tới bạn trước giờ diễn ra 2 tiếng.</p>
-
-        <button type="submit" class="btn btn-primary btn-block" id="task-submit">Lưu vào Calendar + Keep</button>
+        <button type="submit" class="btn btn-primary btn-block" id="task-submit">Lưu vào Calendar</button>
+        <p class="hint center">📧 Mail nhắc bạn trước giờ diễn ra 2 tiếng</p>
       </form>
-      <div id="task-result" class="result hidden" aria-live="polite"></div>
     </div>
 
     <div class="card">
@@ -196,7 +187,7 @@
         <label class="f">Mã truy cập<input name="token" type="password" placeholder="API_TOKEN trong Config.gs"></label>
         <label class="f">Số người phụ thuộc<input name="dependents" type="number" min="0" step="1" inputmode="numeric" value="0"></label>
         <button type="submit" class="btn btn-primary btn-block">Lưu &amp; kết nối</button>
-        <button type="button" class="btn btn-block" id="btn-sync">Đồng bộ lại</button>
+        <button type="button" class="btn btn-block hidden" id="btn-sync">Đồng bộ lại</button>
       </form>
       <p class="hint" id="conn-status"></p>
       <p class="hint">URL và mã truy cập chỉ lưu trên thiết bị này. Thêm trang vào màn hình chính để mở như một ứng dụng.</p>
@@ -212,7 +203,7 @@
   </nav>
 
 <div id="toast" class="toast hidden" role="status"></div>
-<script src="assets/tax.js?v=6"></script>
-<script src="assets/app.js?v=6"></script>
+<script src="assets/tax.js?v=7"></script>
+<script src="assets/app.js?v=7"></script>
 </body>
 </html>

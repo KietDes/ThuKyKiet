@@ -6,7 +6,8 @@ async function runE2ETests() {
   const iso = (d) => d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate());
 
   M.reset(); setup(); M.mails = [];
-  ['tk_conf', 'tk_cache', 'tk_local', 'tk_dest'].forEach((k) => localStorage.removeItem(k));
+  ['tk_conf', 'tk_cache', 'tk_local'].forEach((k) => localStorage.removeItem(k));
+  localStorage.setItem('tk_dest', '{"toCalendar":true,"toKeep":true}');
 
   const frame = document.getElementById('app');
   await new Promise((res) => { frame.onload = res; frame.src = '../index.html?e2e=' + Date.now(); });
@@ -40,7 +41,7 @@ async function runE2ETests() {
     ok(visible($('#view-' + v)) && $(`[data-nav=${v}]`).classList.contains('active'), 'Mở mục #' + v);
     ok(noHScroll(), 'Mục #' + v + ' không bị tràn ngang ở 390px', d.documentElement.scrollWidth + 'px');
   }
-  const smallTargets = Array.from(d.querySelectorAll('.nav a, .btn')).filter((el) => visible(el) && el.getBoundingClientRect().height < 44);
+  const smallTargets = Array.from(d.querySelectorAll('.nav a, .btn, .chips span, .quick button, .qd-all span')).filter((el) => visible(el) && el.getBoundingClientRect().height < 44);
   ok(smallTargets.length === 0, 'Nút bấm đủ lớn cho ngón tay (≥ 44px)', smallTargets.map((e) => e.textContent.trim()).join(', '));
 
   h('Offline: nhập thu nhập');
@@ -50,9 +51,8 @@ async function runE2ETests() {
   setVal(inf.amount, '30tr'); setVal(inf.insurance, '3.150.000');
   eq(inf.withheld.value, '635.000', 'Tự gợi ý thuế khấu trừ lương 30tr = 635.000');
   ok(/635\.000/.test($('#income-hint').textContent), 'Hiện gợi ý giải thích');
-  setVal(inf.content, '');
-  inf.requestSubmit(); await sleep(80);
-  ok(inf.content.classList.contains('invalid'), 'Thiếu nội dung → báo lỗi tại ô, không lưu');
+  ok(!$('#income-more').open && /Hôm nay · trừ thuế 635\.000 đ · BH 3,15 tr/.test($('#income-more-sum').textContent),
+    'Phần phụ thu gọn, dòng tóm tắt hiện ngày + thuế + BH tự điền', $('#income-more-sum').textContent);
   setVal(inf.content, 'Lương mẫu T11');
   inf.requestSubmit(); await sleep(120);
   ok(/Lương mẫu T11/.test($('#income-list').textContent), 'Khoản mới hiện trong lịch sử');
@@ -67,31 +67,43 @@ async function runE2ETests() {
   setVal(inf.content, 'Sai');
   inf.requestSubmit(); await sleep(80);
   ok(inf.amount.classList.contains('invalid'), 'Số tiền sai → báo lỗi');
-  setVal(inf.amount, ''); setVal(inf.content, '');
+  setVal(inf.content, '');
+  setVal(inf.amount, '2tr'); inf.requestSubmit(); await sleep(120);
+  ok(/Freelance/.test($('#income-list').textContent), 'Chỉ nhập số tiền + Enter → lưu luôn, tự đặt tên theo loại');
+  ok(/Freelance 2 tr/.test($('#s-extra').textContent), 'Dòng phụ hiện doanh thu freelance', $('#s-extra').textContent);
+  inf.querySelector('input[value=luong]').click();
+  inf.dispatchEvent(new w.Event('change', { bubbles: true }));
+  inf.date.value = ''; setVal(inf.amount, '1tr'); inf.requestSubmit(); await sleep(80);
+  ok($('#income-more').open && inf.date.classList.contains('invalid'), 'Lỗi ở ô bị thu gọn → tự mở ra cho sửa');
+  inf.date.value = iso(new Date()); setVal(inf.amount, '');
 
-  h('Offline: công việc + chọn nơi gắn');
+  h('Offline: công việc');
   await go('#congviec');
   const tf = $('#task-form');
   const btn = $('#task-submit');
-  eq(btn.textContent, 'Lưu vào Calendar + Keep', 'Mặc định gắn cả 2');
-  tf.toCalendar.click();
-  eq(btn.textContent, 'Lưu vào Keep', 'Bỏ Calendar → nút "Lưu vào Keep"');
-  tf.toKeep.click();
-  ok(btn.disabled && /Chọn nơi lưu/.test(btn.textContent), 'Bỏ cả 2 → nút khoá, nhắc chọn');
-  tf.toKeep.click();
+  eq(localStorage.getItem('tk_dest'), null, 'Dọn lựa chọn Calendar/Keep của bản cũ');
+  ok(!d.querySelector('[name=toKeep], [name=toCalendar], #btn-keep'), 'Không còn ô chọn Calendar/Keep');
+  eq(btn.textContent, 'Lưu công việc', 'Chưa kết nối → nút "Lưu công việc"');
+  ok($('.quick [data-day="0"]').classList.contains('on'), 'Mặc định chọn "Hôm nay"');
+  ok(/^\d{2}:00$/.test(tf.time.value), 'Giờ mặc định là giờ tròn kế tiếp', tf.time.value);
+  ok(!tf.querySelector('details').open, 'Thời lượng / địa điểm / ghi chú thu gọn');
   const tomorrow = new Date(Date.now() + 86400000);
+  $('.quick [data-day="1"]').click();
+  eq(tf.date.value, iso(tomorrow), 'Bấm "Ngày mai" → đặt ngày mai');
+  ok($('.quick [data-day="1"]').classList.contains('on') && !$('.quick [data-day="0"]').classList.contains('on'), 'Nút ngày đang chọn được tô sáng');
+  tf.allDay.click();
+  ok(tf.time.closest('label').classList.contains('hidden'), 'Chọn "Cả ngày" → ẩn giờ');
+  tf.allDay.click();
+  setVal(tf.title, '');
+  tf.requestSubmit(); await sleep(60);
+  ok(tf.title.classList.contains('invalid'), 'Thiếu tên → báo lỗi tại ô');
   setVal(tf.title, 'Chụp ảnh studio');
   tf.querySelector('input[value=su-kien]').click();
-  tf.date.value = iso(tomorrow); tf.time.value = '15:30';
+  tf.time.value = '15:30';
   tf.requestSubmit(); await sleep(120);
-  const res = $('#task-result');
-  ok(visible(res) && /15:30 – Chụp ảnh studio \(Sự kiện\)/.test(res.textContent), 'Hiện dòng chép sang Keep', res.textContent);
-  ok(!!$('#btn-keep'), 'Có nút "Chép & mở Keep"');
-  $('#btn-keep').click(); await sleep(60);
-  ok(opened.some((u) => /keep\.google\.com/.test(u)), 'Bấm nút → mở Google Keep');
   ok(/Chụp ảnh studio/.test($('#task-upcoming').textContent), 'Việc hiện trong "Sắp tới"');
-  eq(JSON.parse(localStorage.getItem('tk_dest')), { toCalendar: false, toKeep: true }, 'Nhớ lựa chọn nơi gắn cho lần sau');
-  tf.toCalendar.click();
+  ok(/Đã lưu trên máy/.test($('#toast').textContent), 'Báo đã lưu bằng 1 dòng thông báo');
+  eq(tf.title.value, '', 'Ô tên được xoá, sẵn sàng nhập việc tiếp');
 
   h('Kết nối Google');
   await go('#caidat');
@@ -106,9 +118,11 @@ async function runE2ETests() {
   ok(!visible($('#conn-banner')), 'Kết nối xong → ẩn banner');
   const sheet = M.sheetData('ThuNhap');
   ok(sheet.some((r) => r[3] === 'Lương mẫu T11'), 'Dữ liệu tạm trên máy được chuyển lên Google Sheet');
-  ok(M.allTasks().some((t) => /Chụp ảnh studio/.test(t.title)) && Object.keys(M.events).length === 0, 'Việc tạm (chỉ Keep) chuyển lên DAILY TASK, không tạo Calendar');
+  ok(Object.values(M.events).some((e) => /Chụp ảnh studio/.test(e.title)), 'Việc tạm được chuyển lên Google Calendar');
+  eq(btn.textContent, 'Lưu vào Calendar', 'Đã kết nối → nút "Lưu vào Calendar"');
   eq(localStorage.getItem('tk_local'), null, 'Xoá bản tạm sau khi chuyển');
   eq(computeSummary_(Y).deps, 1, 'Lưu số người phụ thuộc lên máy chủ');
+  ok(!d.querySelector('[href*="keep.google"]'), 'Không còn liên kết Keep');
   ok(/^https:\/\/docs\.google\.com/.test($('#ql-sheet').href), 'Liên kết nhanh "Sheet dữ liệu" trỏ đúng Sheet');
 
   h('Đã kết nối: thu nhập');
@@ -136,18 +150,15 @@ async function runE2ETests() {
   h('Đã kết nối: công việc');
   await go('#congviec');
   M.mails = [];
-  tf.toCalendar.checked = true; tf.toKeep.checked = false;
-  tf.toKeep.dispatchEvent(new w.Event('change'));
   setVal(tf.title, 'Gặp đối tác ABC');
   tf.querySelector('input[value=doi-tac]').click();
-  tf.date.value = iso(tomorrow); tf.time.value = '10:00';
-  const evCount = Object.keys(M.events).length, tkCount = M.allTasks().length;
+  $('.quick [data-day="1"]').click(); tf.time.value = '10:00';
+  const evCount = Object.keys(M.events).length;
   tf.requestSubmit();
-  await until(() => /Gặp đối tác ABC/.test($('#task-result').textContent), 4000, 'lưu việc');
-  ok(/Đã tạo sự kiện trên Google Calendar/.test($('#task-result').textContent), 'Báo đã tạo sự kiện Calendar');
-  eq([Object.keys(M.events).length, M.allTasks().length], [evCount + 1, tkCount], 'Chỉ Calendar: thêm 1 sự kiện, không thêm task');
-  ok(!$('#btn-keep'), 'Không chọn Keep → không hiện nút Keep');
-  ok(/✓ Calendar/.test($('#task-upcoming').textContent), 'Danh sách hiện cờ ✓ Calendar');
+  await until(() => /Gặp đối tác ABC/.test($('#task-upcoming').textContent), 4000, 'lưu việc');
+  eq(Object.keys(M.events).length, evCount + 1, 'Thêm 1 sự kiện trên Calendar');
+  ok(/Đã lưu vào Calendar/.test($('#toast').textContent), 'Thông báo đã lưu vào Calendar', $('#toast').textContent);
+  ok(!/Chưa lên Calendar/.test($('#task-upcoming').textContent), 'Không có cờ lỗi khi đã lên Calendar');
   const delT = Array.from(d.querySelectorAll('#task-upcoming .item')).find((li) => /Gặp đối tác ABC/.test(li.textContent)).querySelector('[data-del-task]');
   delT.click();
   await until(() => Object.keys(M.events).length === evCount, 3000, 'xoá việc');
@@ -160,5 +171,5 @@ async function runE2ETests() {
   ok(noHScroll(), 'Trang chủ không tràn ngang');
   ok(apiCalls > 0, 'Tổng số lần gọi máy chủ: ' + apiCalls);
 
-  ['tk_conf', 'tk_cache', 'tk_local', 'tk_dest'].forEach((k) => localStorage.removeItem(k));
+  ['tk_conf', 'tk_cache', 'tk_local'].forEach((k) => localStorage.removeItem(k));
 }

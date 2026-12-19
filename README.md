@@ -5,7 +5,7 @@
 
 Hai chức năng chính:
 1. **Thu nhập & thuế TNCN**: nhập từng khoản thu → app tính bạn đã dùng bao nhiêu % mức giảm trừ, còn bao nhiêu tiền nữa thì phải nộp thuế, thuế ước tính cả năm, phải nộp thêm hay được hoàn. Có **mail cảnh báo** khi chạm 50/70/80/90/100%. Đầu năm mới, dữ liệu năm cũ tự chuyển sang tab `ThuNhap_<năm>`.
-2. **Ghi chú công việc**: điền tên việc, loại, ngày giờ → **chọn gắn vào 📅 Google Calendar, 💡 Google Keep, hoặc cả hai** → hệ thống **mail nhắc trước 2 tiếng**.
+2. **Ghi chú công việc**: gõ tên việc, chọn loại và ngày giờ → tự lên **📅 Google Calendar** → **mail nhắc trước 2 tiếng**.
 
 Tài liệu kỹ thuật ("bộ não" dự án): [CLAUDE.md](CLAUDE.md) · [docs/DECISIONS.md](docs/DECISIONS.md) · [docs/CHANGELOG.md](docs/CHANGELOG.md)
 
@@ -13,7 +13,7 @@ Tài liệu kỹ thuật ("bộ não" dự án): [CLAUDE.md](CLAUDE.md) · [docs
 
 ## Cài máy chủ Google Apps Script (1 lần, khoảng 5 phút)
 
-> Đăng nhập **tài khoản Google Workspace công việc**: lịch, Google Tasks và Sheet sẽ nằm trong tài khoản này.
+> Đăng nhập **tài khoản Google Workspace công việc**: lịch và Sheet sẽ nằm trong tài khoản này.
 
 1. Vào <https://script.google.com> → **Dự án mới** → đặt tên `Thu Ky Kiet`.
 2. **Cài đặt dự án (⚙)** → tick **"Hiển thị tệp kê khai appsscript.json"**. Quay lại Trình chỉnh sửa, mở `appsscript.json` và dán nội dung [apps-script/appsscript.json](apps-script/appsscript.json).
@@ -21,7 +21,6 @@ Tài liệu kỹ thuật ("bộ não" dự án): [CLAUDE.md](CLAUDE.md) · [docs
 4. **＋ → Tập lệnh** → đặt tên `Config` → dán nội dung file `Config.gs`. File này có sẵn trong thư mục *Thư Ký* trên Google Drive, **không** có trên GitHub; mẫu ở [Config.example.gs](apps-script/Config.example.gs).
 5. Chọn hàm **`setup`** → **Chạy** → cấp quyền (Nâng cao → Đi tới… → Cho phép). Bước này:
    - tạo Google Sheet **"TRỢ LÝ CÁ NHÂN – Dữ liệu"**,
-   - tạo danh sách Google Tasks **DAILY TASK**,
    - cài nhắc lịch mỗi 10 phút và lưu trữ cuối năm,
    - gửi mail xác nhận (kèm link Sheet) tới Gmail cá nhân (ALERT_EMAIL trong Config.gs).
 6. **Triển khai → Tùy chọn triển khai mới → Ứng dụng web**. Chọn *Thực thi dưới dạng: Tôi*, *Người có quyền truy cập: Bất kỳ ai* → **Triển khai** → **sao chép URL** `…/exec`.
@@ -33,7 +32,7 @@ Tài liệu kỹ thuật ("bộ não" dự án): [CLAUDE.md](CLAUDE.md) · [docs
 ```powershell
 python -m http.server 5517
 ```
-Sau đó mở <http://localhost:5517/tests/run.html>. Kết quả đúng: **"✔ 154 đạt, 0 lỗi"** (backend chạy trên Google giả lập, công thức thuế, giao diện mobile).
+Sau đó mở <http://localhost:5517/tests/run.html>. Kết quả đúng: **"✔ 161 đạt, 0 lỗi"** (backend chạy trên Google giả lập, công thức thuế, giao diện mobile).
 
 ## Quy định thuế đang dùng (kỳ tính thuế 2026)
 | Nội dung | Mức |
@@ -46,7 +45,6 @@ Sau đó mở <http://localhost:5517/tests/run.html>. Kết quả đúng: **"✔
 
 ⚠️ Số liệu là ước tính để theo dõi. Khi quyết toán, đối chiếu chứng từ khấu trừ của nơi chi trả.
 
-## Về Google Keep
-Google không có API để ghi vào Keep của Gmail cá nhân. Khi chọn **💡 Keep**:
-- việc được tự thêm vào **Google Tasks → DAILY TASK** (hiện ngay cạnh Google Calendar),
-- app hiện nút **Chép & mở Keep**: dòng việc đã được chép sẵn và Keep mở đúng tài khoản Gmail. Bạn chỉ cần dán vào note DAILY TASK.
+## Thao tác nhanh
+- **Thu nhập**: gõ số tiền (`30tr`, `500k`, `12.500.000`), chọn loại → **Lưu** (hoặc Enter). Ghi chú không bắt buộc. Ngày, thuế đã bị trừ, bảo hiểm được tự điền và hiện ở dòng tóm tắt; bấm vào dòng đó nếu cần sửa.
+- **Công việc**: gõ tên việc, bấm **Hôm nay / Ngày mai**, chỉnh giờ (mặc định là giờ tròn kế tiếp) → **Lưu vào Calendar**. Thời lượng (mặc định 1 giờ), địa điểm, ghi chú nằm trong phần thu gọn.

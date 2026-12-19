@@ -58,7 +58,7 @@ async function runBackendTests() {
   eq(M.sheetNames().sort(), ['CaiDat', 'CongViec', 'ThuNhap', 'TongKet'], 'Có đủ 4 tab, đã xoá Sheet1');
   eq(M.triggers.map((t) => t.fn).sort(), ['sendReminders', 'yearEndRollover'], 'Cài 2 trigger tự động');
   eq(M.triggers.find((t) => t.fn === 'sendReminders').everyMinutes, 10, 'Nhắc lịch kiểm tra mỗi 10 phút');
-  ok(Object.values(M.tasklists).some((l) => l.title === 'DAILY TASK'), 'Tạo danh sách Google Tasks "DAILY TASK"');
+  ok(typeof Tasks === 'undefined', 'Không còn dùng Google Tasks / Keep (không cần quyền thêm)');
   eq(M.mails.length, 1, 'Gửi 1 mail xác nhận cài đặt');
   setup();
   eq(M.triggers.length, 2, 'Chạy setup() lần 2 không nhân đôi trigger');
@@ -70,7 +70,7 @@ async function runBackendTests() {
   ok(JSON.parse(doPost({ postData: { contents: 'không phải json' } }).getContent()).ok === false, 'Body hỏng → báo lỗi, không crash');
   ok(JSON.parse(doGet().getContent()).ok === true, 'doGet trả trạng thái');
   const b0 = call('bootstrap');
-  ok(b0.ok && Array.isArray(b0.data.incomes) && b0.data.sheetUrl && b0.data.keepUrl, 'bootstrap trả dữ liệu + link Sheet + link Keep');
+  ok(b0.ok && Array.isArray(b0.data.incomes) && b0.data.sheetUrl && !('keepUrl' in b0.data), 'bootstrap trả dữ liệu + link Sheet, không còn link Keep');
 
   h('Thu nhập + mail cảnh báo');
   M.mails = [];
@@ -82,7 +82,9 @@ async function runBackendTests() {
   eq(call('addIncome', { date: Y + '-01-15', content: 'x', amount: 1, category: 'abc' }).ok, false, 'Loại lạ → từ chối');
   eq(call('addIncome', { date: Y + '-02-31', content: 'x', amount: 1, category: 'luong' }).ok, false, 'Ngày không tồn tại (31/02) → từ chối');
   eq(call('addIncome', { date: '15/01/' + Y, content: 'x', amount: 1, category: 'luong' }).ok, false, 'Sai định dạng ngày → từ chối');
-  eq(call('addIncome', { date: Y + '-01-15', content: '  ', amount: 1, category: 'luong' }).ok, false, 'Thiếu nội dung → từ chối');
+  const noName = call('addIncome', { date: Y + '-01-16', content: '  ', amount: 1, category: 'vanglai' });
+  eq(noName.ok && noName.data.income.content, 'Thù lao vãng lai', 'Bỏ trống nội dung → tự đặt theo loại');
+  call('deleteIncome', { id: noName.data.income.id });
 
   r = call('addIncome', { date: Y + '-03-01', content: 'Thù lao dự án', amount: 70e6, category: 'vanglai', withheld: 7e6 });
   eq(r.data.alertSent, true, 'Vượt mốc 50% → gửi mail');
@@ -120,29 +122,29 @@ async function runBackendTests() {
   eq(call('bootstrap').data.incomes.length, before - 1, 'Còn lại đúng số khoản');
   eq(call('deleteIncome', { id: 'khong-co' }).ok, false, 'Xoá id không tồn tại → báo lỗi');
 
-  h('Công việc: chọn Calendar / Keep');
+  h('Công việc → Google Calendar');
   M.mails = [];
   const future = new Date(Date.now() + 5 * 86400000);
   const fd = iso(future);
-  let t = call('addTask', { title: 'Họp cả 2', type: 'doi-tac', date: fd, time: '14:00', duration: 90, location: 'B304', note: 'mang hợp đồng', toCalendar: true, toKeep: true });
-  ok(t.ok && t.data.result.calendar && t.data.result.tasks, 'Cả hai → tạo cả sự kiện lẫn DAILY TASK', JSON.stringify(t));
+  let t = call('addTask', { title: 'Họp đối tác', type: 'doi-tac', date: fd, time: '14:00', duration: 90, location: 'B304', note: 'mang hợp đồng' });
+  ok(t.ok && t.data.result.calendar && t.data.result.errors.length === 0, 'Tạo sự kiện Calendar, không lỗi', JSON.stringify(t));
   const ev = Object.values(M.events)[0];
-  eq(ev && ev.title, '[Gặp đối tác] Họp cả 2', 'Tiêu đề sự kiện có loại việc');
+  eq(ev && ev.title, '[Gặp đối tác] Họp đối tác', 'Tiêu đề sự kiện có loại việc');
   eq(ev && ev.color, CalendarApp.EventColor.RED, 'Màu theo loại việc');
   eq(ev && ev.end - ev.start, 90 * 60000, 'Thời lượng 1,5 giờ');
   eq(ev && ev.reminders, [120, 15], 'Nhắc popup 2 tiếng + 15 phút');
-  const tk = M.allTasks()[0];
-  ok(tk && tk.title === '14:00 Họp cả 2 (Gặp đối tác)' && tk.due === fd + 'T00:00:00.000Z', 'DAILY TASK có giờ, tên, loại, đúng ngày', JSON.stringify(tk));
   eq(t.data.task.start, fd + 'T14:00', 'Giờ bắt đầu trả về đúng');
-
-  t = call('addTask', { title: 'Chỉ lịch', type: 'su-kien', date: fd, time: '09:00', toCalendar: true, toKeep: false });
-  ok(t.data.result.calendar && !t.data.result.tasks, 'Chỉ Calendar → không thêm DAILY TASK');
-  eq([Object.keys(M.events).length, M.allTasks().length], [2, 1], 'Đếm: 2 sự kiện, 1 task');
-  t = call('addTask', { title: 'Chỉ Keep', type: 'ca-nhan', date: fd, time: '10:00', toCalendar: false, toKeep: true });
-  ok(!t.data.result.calendar && t.data.result.tasks, 'Chỉ Keep → không tạo sự kiện');
-  eq([Object.keys(M.events).length, M.allTasks().length], [2, 2], 'Đếm: 2 sự kiện, 2 task');
-  eq(t.data.task.toCalendar === false && t.data.task.toKeep === true, true, 'Lưu lựa chọn nơi gắn');
-  eq(call('addTask', { title: 'Không chọn', date: fd, time: '10:00', toCalendar: false, toKeep: false }).ok, false, 'Không chọn nơi nào → từ chối');
+  eq(t.data.task.calendar, true, 'Trả cờ đã lên Calendar');
+  ok(!('toKeep' in t.data.task) && !('tasks' in t.data.task), 'Dữ liệu việc không còn trường Keep / Tasks');
+  eq(M.sheetData('CongViec')[0], SHEETS.tasks.cols, 'Tab CongViec đúng cột');
+  t = call('addTask', { title: 'Chỉ lịch', type: 'su-kien', date: fd, time: '09:00', toCalendar: false, toKeep: true });
+  ok(t.ok && t.data.result.calendar, 'Tham số cũ (toCalendar/toKeep) bị bỏ qua, vẫn lên Calendar');
+  const realCal = CalendarApp.getDefaultCalendar;
+  CalendarApp.getDefaultCalendar = () => { throw new Error('Calendar tạm lỗi'); };
+  const tErr = call('addTask', { title: 'Lỗi lịch', date: fd, time: '11:00' });
+  CalendarApp.getDefaultCalendar = realCal;
+  ok(tErr.ok && !tErr.data.result.calendar && /Calendar tạm lỗi/.test(tErr.data.result.errors[0]), 'Calendar lỗi → vẫn lưu việc, báo lỗi rõ');
+  call('deleteTask', { id: tErr.data.task.id });
   t = call('addTask', { title: 'Cả ngày', type: 'tiec-tung', date: fd, allDay: true });
   ok(t.ok && Object.values(M.events).some((e) => e.allDay && e.title === '[Tiệc tùng] Cả ngày'), 'Sự kiện cả ngày');
   eq(call('addTask', { title: 'x', date: fd, time: '25:99' }).ok, false, 'Giờ sai → từ chối');
@@ -155,9 +157,9 @@ async function runBackendTests() {
   M.mails = [];
   const soon = new Date(Date.now() + 60 * 60000);
   const later = new Date(Date.now() + 3 * 3600000);
-  const tSoon = call('addTask', { title: 'Sắp tới 1h', type: 'lich-hen', date: iso(soon), time: pad(soon.getHours()) + ':' + pad(soon.getMinutes()), toCalendar: false, toKeep: true });
+  const tSoon = call('addTask', { title: 'Sắp tới 1h', type: 'lich-hen', date: iso(soon), time: pad(soon.getHours()) + ':' + pad(soon.getMinutes()) });
   const isSameDay = iso(soon) === iso(new Date());
-  ok(M.mails.some((m) => m.subject.includes('Sắp tới 1h')), 'Việc diễn ra trong 1 tiếng → gửi mail nhắc ngay khi lưu (kể cả chỉ chọn Keep)', M.mails.map((m) => m.subject).join('\n'));
+  ok(M.mails.some((m) => m.subject.includes('Sắp tới 1h')), 'Việc diễn ra trong 1 tiếng → gửi mail nhắc ngay khi lưu', M.mails.map((m) => m.subject).join('\n'));
   ok(/⏰ Lịch hẹn: Sắp tới 1h – \d{2}:\d{2} ngày \d{2}\/\d{2}\/\d{4}/.test((M.mails[0] || {}).subject || ''), 'Tiêu đề mail ngắn gọn: việc gì, khi nào', (M.mails[0] || {}).subject);
   call('addTask', { title: 'Còn 3h', date: iso(later), time: pad(later.getHours()) + ':' + pad(later.getMinutes()) });
   M.mails = [];
@@ -170,19 +172,19 @@ async function runBackendTests() {
   sendReminders();
   eq(M.mails.length, 1, 'Khi còn ≤ 2 tiếng → trigger gửi mail nhắc');
   const past = rows.find((rw) => rw[2] === 'Chỉ lịch');
-  past[4] = new Date(Date.now() - 3600000); past[11] = false;
+  past[4] = new Date(Date.now() - 3600000); past[10] = false;
   M.mails = [];
   sendReminders();
-  eq([M.mails.length, past[11]], [0, 'Bỏ qua'], 'Việc đã qua mà chưa nhắc → đánh dấu "Bỏ qua", không gửi');
+  eq([M.mails.length, past[10]], [0, 'Bỏ qua'], 'Việc đã qua mà chưa nhắc → đánh dấu "Bỏ qua", không gửi');
   const bt = call('bootstrap').data.tasks.find((x) => x.id === tSoon.data.task.id);
   eq(bt.reminderSent, 'true', 'Trạng thái "đã nhắc" trả về giao diện');
   void isSameDay;
 
   h('Xoá công việc');
-  const evBefore = Object.keys(M.events).length, tkBefore = M.allTasks().length;
-  const both = call('bootstrap').data.tasks.find((x) => x.title === 'Họp cả 2');
+  const evBefore = Object.keys(M.events).length;
+  const both = call('bootstrap').data.tasks.find((x) => x.title === 'Họp đối tác');
   eq(call('deleteTask', { id: both.id }).ok, true, 'Xoá việc');
-  eq([Object.keys(M.events).length, M.allTasks().length], [evBefore - 1, tkBefore - 1], 'Xoá luôn sự kiện Calendar và DAILY TASK');
+  eq(Object.keys(M.events).length, evBefore - 1, 'Xoá luôn sự kiện trên Calendar');
   eq(call('deleteTask', { id: 'zzz' }).ok, false, 'Xoá id lạ → báo lỗi');
 
   h('Cuối năm: lưu trữ tự động');

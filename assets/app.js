@@ -4,18 +4,18 @@
   'use strict';
 
   const { calcTax, suggestWithheld, parseMoney } = window.TaxVN;
-  const CATS = { luong: 'Lương / có HĐ', vanglai: 'Vãng lai', kinhdoanh: 'Freelance', mienthue: 'Không chịu thuế' };
+  const CATS = { luong: 'Lương', vanglai: 'Vãng lai', kinhdoanh: 'Freelance', mienthue: 'Không chịu thuế' };
+  const CAT_DEFAULT = { luong: 'Lương', vanglai: 'Thù lao vãng lai', kinhdoanh: 'Freelance', mienthue: 'Không chịu thuế' };
   const TYPES = {
     'cong-viec': '💼 Công việc', 'su-kien': '🎤 Sự kiện', 'ca-nhan': '🙂 Cá nhân', 'hoc-tap': '📚 Học tập',
     'doi-tac': '🤝 Gặp đối tác', 'lich-hen': '📌 Lịch hẹn', 'tiec-tung': '🥂 Tiệc tùng',
   };
-  const LS = { conf: 'tk_conf', cache: 'tk_cache', local: 'tk_local', dest: 'tk_dest' };
-  const KEEP_DEFAULT = 'https://keep.google.com/#home';
+  const LS = { conf: 'tk_conf', cache: 'tk_cache', local: 'tk_local' };
   const API_TIMEOUT = 45000;
 
   /* ---------- State ---------- */
   const conf = load(LS.conf, { apiUrl: '', token: '' });
-  const emptyState = () => ({ incomes: [], tasks: [], settings: { dependents: 0 }, sheetUrl: '', keepUrl: KEEP_DEFAULT });
+  const emptyState = () => ({ incomes: [], tasks: [], settings: { dependents: 0 }, sheetUrl: '' });
   let state = normalize(load(conf.apiUrl ? LS.cache : LS.local, null));
   let year = new Date().getFullYear();
   let busy = false;
@@ -34,7 +34,7 @@
       incomes: Array.isArray(s.incomes) ? s.incomes : [],
       tasks: Array.isArray(s.tasks) ? s.tasks : [],
       settings: Object.assign(d.settings, s.settings || {}),
-      sheetUrl: s.sheetUrl || '', keepUrl: s.keepUrl || KEEP_DEFAULT,
+      sheetUrl: s.sheetUrl || '',
     };
   }
 
@@ -110,6 +110,9 @@
       b.classList.add('hidden');
       st.textContent = '● Đã kết nối Google';
     }
+    $('#btn-sync').classList.toggle('hidden', !connected());
+    const tb = $('#task-submit');
+    if (!tb.disabled) tb.textContent = taskBtnLabel(); // không đè chữ "Đang lưu…"
   }
 
   /* ---------- Thu nhập ---------- */
@@ -135,18 +138,18 @@
     $('#m-headline').textContent = s.pct >= 100
       ? 'Đã vượt ' + short(s.net - s.deduction) + ' – đang phát sinh thuế'
       : 'Còn ' + short(s.remaining) + ' nữa là chạm mức chịu thuế';
-    $('#m-sub').textContent = 'Mức giảm trừ năm ' + year + ': ' + short(s.deduction) + (deps() ? ' (gồm ' + deps() + ' người phụ thuộc)' : '');
+    $('#m-sub').textContent = 'Chịu thuế ' + short(s.net) + ' / mức ' + short(s.deduction) + ' năm ' + year + (deps() ? ' (' + deps() + ' người phụ thuộc)' : '');
 
-    $('#s-net').textContent = money(s.net);
-    $('#s-tax').textContent = money(s.estimatedTax);
-    $('#s-withheld').textContent = money(s.withheld);
+    $('#s-tax').textContent = short(s.estimatedTax);
+    $('#s-withheld').textContent = short(s.withheld);
     $('#s-balance-label').textContent = s.balance >= 0 ? 'Phải nộp thêm' : 'Được hoàn';
     const bal = $('#s-balance');
-    bal.textContent = money(Math.abs(s.balance));
+    bal.textContent = short(Math.abs(s.balance));
     bal.className = s.balance > 0 ? 'pos' : s.balance < 0 ? 'neg' : '';
-    $('#s-exempt').textContent = money(s.exempt);
-    $('#s-biz').textContent = short(s.business) + ' · ' + pctText(s.businessPct);
-    $('#biz-bar').style.width = Math.min(100, s.businessPct) + '%';
+    const extra = [];
+    if (s.business) extra.push('Freelance ' + short(s.business) + ' / 1 tỷ (' + pctText(s.businessPct) + ')');
+    if (s.exempt) extra.push('Không chịu thuế ' + short(s.exempt));
+    $('#s-extra').textContent = extra.join(' · ');
 
     const rows = rowsOfYear(year).slice().sort((a, b) => String(b.date).localeCompare(String(a.date)));
     $('#income-count').textContent = rows.length ? '· ' + rows.length + ' khoản' : '';
@@ -172,18 +175,24 @@
     const sg = suggestWithheld(cat, amount, ins, deps(), f.date.value);
     let hint = '';
     if (cat === 'vanglai') {
-      hint = amount >= sg.threshold
-        ? `Từ ${short(sg.threshold)}/lần → nơi trả khấu trừ 10% = <b>${money(sg.value)}</b>, được trừ lại khi quyết toán.`
-        : `Dưới ${short(sg.threshold)}/lần thường không bị khấu trừ, nhưng vẫn cộng vào thu nhập chịu thuế.`;
+      hint = amount >= sg.threshold ? `Từ ${short(sg.threshold)}/lần nơi trả thường trừ 10% = <b>${money(sg.value)}</b>.`
+        : `Dưới ${short(sg.threshold)}/lần thường không bị trừ thuế.`;
     } else if (cat === 'luong') {
-      hint = amount ? `Nếu là lương 1 tháng: khấu trừ khoảng <b>${money(sg.value)}</b> (xem phiếu lương để nhập đúng).` : '';
+      hint = amount ? `Lương 1 tháng thường bị trừ khoảng <b>${money(sg.value)}</b> thuế.` : '';
     } else if (cat === 'kinhdoanh') {
-      hint = 'Doanh thu tự làm ≤ 1 tỷ/năm: <b>không nộp thuế</b>.';
+      hint = 'Doanh thu ≤ 1 tỷ/năm: <b>không nộp thuế</b>.';
     } else {
-      hint = 'Không tính vào mức chịu thuế – chỉ để theo dõi dòng tiền.';
+      hint = 'Không tính vào mức chịu thuế.';
     }
     if (!f.withheld.dataset.touched) f.withheld.value = sg.value ? nf.format(sg.value) : '';
     $('#income-hint').innerHTML = hint;
+    // dòng tóm tắt phần ẩn: người dùng thấy giá trị tự điền mà không cần mở
+    const exact = (n) => (n >= 1e6 ? (n / 1e6).toLocaleString('vi-VN', { maximumFractionDigits: 3 }) + ' tr' : nf.format(n) + ' đ');
+    const wh = parseMoney(f.withheld.value) || 0;
+    const parts = [f.date.value === isoDate(new Date()) ? 'Hôm nay' : (f.date.value ? viDate(f.date.value) : 'Chọn ngày')];
+    parts.push('trừ thuế ' + (wh ? exact(wh) : '0'));
+    if (cat === 'luong') parts.push('BH ' + (ins ? exact(ins) : '0'));
+    $('#income-more-sum').textContent = parts.join(' · ');
   }
 
   async function submitIncome(e) {
@@ -191,15 +200,17 @@
     if (busy) return;
     const f = e.target;
     const data = {
-      date: f.date.value, content: f.content.value.trim(), category: f.category.value,
+      date: f.date.value, content: f.content.value.trim() || CAT_DEFAULT[f.category.value], category: f.category.value,
       amount: parseMoney(f.amount.value),
       insurance: f.category.value === 'luong' ? parseMoney(f.insurance.value) : 0,
       withheld: parseMoney(f.withheld.value),
     };
     $$('input', f).forEach((i) => i.classList.remove('invalid'));
-    const bad = (name, msg) => { f[name].classList.add('invalid'); f[name].focus(); toast(msg, true); };
+    const bad = (name, msg) => {
+      const det = f[name].closest('details'); if (det) det.open = true;
+      f[name].classList.add('invalid'); f[name].focus(); toast(msg, true);
+    };
     if (!(data.amount > 0)) return bad('amount', 'Số tiền chưa đúng. VD: 12.500.000 hoặc 12.5tr');
-    if (!data.content) return bad('content', 'Nhập nội dung khoản thu.');
     if (!/^\d{4}-\d{2}-\d{2}$/.test(data.date)) return bad('date', 'Chọn ngày nhận.');
     if (isNaN(data.insurance) || data.insurance < 0) return bad('insurance', 'Số bảo hiểm chưa đúng.');
     if (isNaN(data.withheld) || data.withheld < 0) return bad('withheld', 'Số thuế đã trừ chưa đúng.');
@@ -220,10 +231,11 @@
       year = Number(data.date.slice(0, 4));
       ['content', 'amount', 'insurance', 'withheld'].forEach((n) => { f[n].value = ''; });
       delete f.withheld.dataset.touched;
+      $('#income-more').open = false;
       renderYears(); renderIncome(); incomeSuggest();
       toast(msg);
     } catch (err) { toast('Chưa lưu được: ' + err.message, true); }
-    finally { busy = false; btn.disabled = false; btn.textContent = 'Lưu thu nhập'; }
+    finally { busy = false; btn.disabled = false; btn.textContent = 'Lưu'; }
   }
 
   async function deleteIncome(id, btn) {
@@ -239,32 +251,20 @@
   }
 
   /* ---------- Công việc ---------- */
-  function keepLine(t) {
-    const d = parseLocal(t.start);
-    const when = pad(d.getDate()) + '/' + pad(d.getMonth() + 1) + (t.allDay ? '' : ' ' + pad(d.getHours()) + ':' + pad(d.getMinutes()));
-    return `${when} – ${t.title} (${(TYPES[t.type] || '').replace(/^\S+\s/, '')})${t.location ? ' @ ' + t.location : ''}`;
-  }
-
   function taskItem(t) {
     const d = parseLocal(t.start);
     const wd = d.toLocaleDateString('vi-VN', { weekday: 'short' });
     const time = t.allDay ? 'Cả ngày' : String(t.start).slice(11, 16) + '–' + String(t.end).slice(11, 16);
-    const onCal = t.toCalendar !== false;
-    const onKeep = t.toKeep !== false;
-    const flags = [];
-    if (connected()) {
-      if (onCal) flags.push(`<span class="flag ${t.calendar ? 'ok' : ''}">${t.calendar ? '✓' : '✗'} Calendar</span>`);
-      flags.push(`<span class="flag ${t.reminderSent === 'true' ? 'ok' : ''}">${t.reminderSent === 'true' ? '✓ đã nhắc' : t.reminderSent === 'Bỏ qua' ? 'không nhắc' : '⏰ nhắc trước 2h'}</span>`);
-      if (onKeep) flags.push(`<span class="flag ${t.tasks ? 'ok' : ''}">${t.tasks ? '✓' : '✗'} DAILY TASK</span>`);
-    } else flags.push('<span class="flag">lưu trên máy</span>');
+    let flag = '';
+    if (connected() && !t.calendar) flag = '<span class="flag warn">Chưa lên Calendar</span>';
+    else if (t.reminderSent === 'true') flag = '<span class="flag ok">✓ đã nhắc</span>';
     return `<li class="item">
       <div class="date-box"><small>${esc(wd)}</small><b>${pad(d.getDate())}</b><small>th${d.getMonth() + 1}</small></div>
       <div class="item-main">
         <div class="item-title">${esc(t.title)}</div>
         <div class="item-meta">${TYPES[t.type] || ''} · ${time}${t.location ? ' · ' + esc(t.location) : ''}</div>
-        <div class="flags">${flags.join('')}</div>
+        ${flag ? '<div class="flags">' + flag + '</div>' : ''}
       </div>
-      ${onKeep ? `<button class="icon-btn keep" data-keep="${esc(t.id)}" aria-label="Chép sang Keep">💡</button>` : ''}
       <button class="icon-btn" data-del-task="${esc(t.id)}" aria-label="Xoá ${esc(t.title)}">✕</button>
     </li>`;
   }
@@ -298,94 +298,74 @@
       : 'Chưa có lịch sắp tới';
   }
 
-  async function copyToKeep(text) {
-    let copied = false;
-    try { await navigator.clipboard.writeText(text); copied = true; } catch (e) { /* trình duyệt chặn */ }
-    window.open(state.keepUrl || KEEP_DEFAULT, '_blank', 'noopener');
-    if (copied) toast('Đã chép – mở DAILY TASK rồi dán');
-    else prompt('Chép dòng này rồi dán vào DAILY TASK:', text);
+  const taskBtnLabel = () => (connected() ? 'Lưu vào Calendar' : 'Lưu công việc');
+
+  function nextHour() {
+    const d = new Date();
+    return pad(Math.min(23, d.getHours() + 1)) + ':00';
   }
 
-  function destState() {
-    const f = $('#task-form');
-    return { toCalendar: f.toCalendar.checked, toKeep: f.toKeep.checked };
+  function setTaskDay(offset) {
+    const d = new Date();
+    d.setDate(d.getDate() + offset);
+    $('#task-form').date.value = isoDate(d);
+    markQuickDay();
   }
 
-  function updateDestLabel() {
-    const d = destState();
-    const btn = $('#task-submit');
-    $('.dest').classList.toggle('invalid', !d.toCalendar && !d.toKeep);
-    btn.textContent = d.toCalendar && d.toKeep ? 'Lưu vào Calendar + Keep'
-      : d.toCalendar ? 'Lưu vào Calendar' : d.toKeep ? 'Lưu vào Keep' : 'Chọn nơi lưu ở trên';
-    btn.disabled = !d.toCalendar && !d.toKeep;
-    save(LS.dest, d);
+  function markQuickDay() {
+    const v = $('#task-form').date.value;
+    $$('.quick [data-day]').forEach((b) => {
+      const d = new Date(); d.setDate(d.getDate() + Number(b.dataset.day));
+      b.classList.toggle('on', isoDate(d) === v);
+    });
   }
 
   async function submitTask(e) {
     e.preventDefault();
     if (busy) return;
     const f = e.target;
-    const dest = destState();
     const allDay = f.allDay.checked;
     const data = {
       title: f.title.value.trim(), type: f.type.value, date: f.date.value, time: f.time.value,
       duration: Number(f.duration.value), allDay, location: f.location.value.trim(), note: f.note.value.trim(),
-      toCalendar: dest.toCalendar, toKeep: dest.toKeep,
     };
     $$('input', f).forEach((i) => i.classList.remove('invalid'));
-    const bad = (name, msg) => { f[name].classList.add('invalid'); f[name].focus(); toast(msg, true); };
+    const bad = (name, msg) => {
+      const det = f[name].closest('details'); if (det) det.open = true;
+      f[name].classList.add('invalid'); f[name].focus(); toast(msg, true);
+    };
     if (!data.title) return bad('title', 'Nhập tên công việc.');
     if (!/^\d{4}-\d{2}-\d{2}$/.test(data.date)) return bad('date', 'Chọn ngày.');
     if (!allDay && !/^\d{1,2}:\d{2}$/.test(data.time)) return bad('time', 'Chọn giờ bắt đầu.');
-    if (!data.toCalendar && !data.toKeep) return toast('Chọn Calendar, Keep hoặc cả hai.', true);
 
     const btn = $('#task-submit');
-    const label = btn.textContent;
     busy = true; btn.disabled = true; btn.textContent = 'Đang lưu…';
     try {
-      let task, result = null;
+      let task, msg = 'Đã lưu trên máy', err = '';
       if (connected()) {
         const out = await api('addTask', data);
-        task = out.task; result = out.result;
+        task = out.task;
+        if (out.result.calendar) msg = '✓ Đã lưu vào Calendar · nhắc trước 2 tiếng';
+        else err = 'Đã lưu, nhưng chưa lên được Calendar. ' + (out.result.errors || []).join(' ');
       } else {
         const start = parseLocal(data.date + 'T' + (allDay ? '00:00' : data.time));
         const end = new Date(start);
         if (allDay) end.setDate(end.getDate() + 1); else end.setMinutes(end.getMinutes() + data.duration);
         task = { id: uid(), title: data.title, type: data.type, allDay, start: isoLocal(start), end: isoLocal(end),
-          location: data.location, note: data.note, reminderSent: 'false', calendar: false, tasks: false,
-          toCalendar: data.toCalendar, toKeep: data.toKeep };
+          location: data.location, note: data.note, reminderSent: 'false', calendar: false };
       }
       state.tasks.push(task);
       persist(); renderTasks();
-      showTaskResult(task, result, data);
       ['title', 'location', 'note'].forEach((n) => { f[n].value = ''; });
-    } catch (err) { toast('Chưa lưu được: ' + err.message, true); }
-    finally { busy = false; btn.textContent = label; updateDestLabel(); }
-  }
-
-  function showTaskResult(task, result, data) {
-    const lines = [];
-    if (!result) lines.push('💾 Đã lưu trên máy (chưa kết nối Google)');
-    if (result && data.toCalendar) {
-      lines.push(result.calendar ? '✅ Đã tạo sự kiện trên Google Calendar' : '❌ Chưa tạo được trên Calendar');
-    }
-    if (result && data.toKeep) lines.push(result.tasks ? '✅ Đã thêm vào DAILY TASK (Google Tasks)' : '❌ Chưa thêm được vào DAILY TASK');
-    if (result) lines.push('⏰ Mail nhắc trước giờ diễn ra 2 tiếng');
-    (result && result.errors || []).forEach((x) => lines.push('<span class="muted">' + esc(x) + '</span>'));
-    const line = keepLine(task);
-    const box = $('#task-result');
-    box.innerHTML = `<b>${esc(task.title)}</b><ul>${lines.map((l) => '<li>' + l + '</li>').join('')}</ul>` +
-      (data.toKeep ? `<div class="keep-text">${esc(line)}</div>
-        <button class="btn btn-yellow btn-block" id="btn-keep">💡 Chép &amp; mở Keep để dán</button>` : '');
-    box.classList.remove('hidden');
-    const kb = $('#btn-keep');
-    if (kb) kb.onclick = () => copyToKeep(line);
-    box.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+      f.querySelector('details').open = false;
+      if (err) toast(err, true); else toast(msg);
+    } catch (e2) { toast('Chưa lưu được: ' + e2.message, true); }
+    finally { busy = false; btn.disabled = false; btn.textContent = taskBtnLabel(); }
   }
 
   async function deleteTask(id, btn) {
     const t = state.tasks.find((x) => x.id === id);
-    if (!t || busy || !confirm(`Xoá "${t.title}"?${connected() ? ' (xoá cả trên Calendar / DAILY TASK)' : ''}`)) return;
+    if (!t || busy || !confirm(`Xoá "${t.title}"?${connected() ? ' (xoá cả trên Calendar)' : ''}`)) return;
     busy = true; btn.disabled = true;
     try {
       if (connected()) await api('deleteTask', { id });
@@ -397,7 +377,6 @@
 
   /* ---------- Cài đặt & đồng bộ ---------- */
   function applyLinks() {
-    $('#ql-keep').href = state.keepUrl || KEEP_DEFAULT;
     const sh = $('#ql-sheet');
     if (state.sheetUrl) { sh.href = state.sheetUrl; sh.target = '_blank'; }
     else { sh.href = '#caidat'; sh.removeAttribute('target'); }
@@ -430,8 +409,7 @@
     for (const r of local.incomes) { await api('addIncome', r); done++; }
     for (const t of futureTasks) {
       await api('addTask', { title: t.title, type: t.type, date: t.start.slice(0, 10), time: t.start.slice(11, 16),
-        duration: Math.round((parseLocal(t.end) - parseLocal(t.start)) / 60000), allDay: t.allDay, location: t.location, note: t.note,
-        toCalendar: t.toCalendar !== false, toKeep: t.toKeep !== false });
+        duration: Math.round((parseLocal(t.end) - parseLocal(t.start)) / 60000), allDay: t.allDay, location: t.location, note: t.note });
       done++;
     }
     localStorage.removeItem(LS.local);
@@ -497,18 +475,15 @@
     $('#income-list').addEventListener('click', (e) => { const b = e.target.closest('[data-del-income]'); if (b) deleteIncome(b.dataset.delIncome, b); });
 
     const tf = $('#task-form');
-    const d = load(LS.dest, null);
-    if (d) { tf.toCalendar.checked = d.toCalendar !== false; tf.toKeep.checked = d.toKeep !== false; }
+    tf.time.value = nextHour();
     tf.addEventListener('submit', submitTask);
     tf.addEventListener('input', (e) => e.target.classList && e.target.classList.remove('invalid'));
-    tf.toCalendar.addEventListener('change', updateDestLabel);
-    tf.toKeep.addEventListener('change', updateDestLabel);
+    tf.date.addEventListener('change', markQuickDay);
+    $$('.quick [data-day]').forEach((b) => b.addEventListener('click', () => setTaskDay(Number(b.dataset.day))));
     tf.allDay.addEventListener('change', () => $$('[data-time]', tf).forEach((el) => el.classList.toggle('hidden', tf.allDay.checked)));
     $('#view-congviec').addEventListener('click', (e) => {
       const del = e.target.closest('[data-del-task]');
-      if (del) return deleteTask(del.dataset.delTask, del);
-      const k = e.target.closest('[data-keep]');
-      if (k) { const t = state.tasks.find((x) => x.id === k.dataset.keep); if (t) copyToKeep(keepLine(t)); }
+      if (del) deleteTask(del.dataset.delTask, del);
     });
 
     sf.addEventListener('submit', submitSettings);
@@ -516,7 +491,8 @@
     window.addEventListener('online', () => sync(false));
     document.addEventListener('visibilitychange', () => { if (!document.hidden) { renderTasks(); sync(false); } });
 
-    updateDestLabel(); route(); renderAll(); renderBanner();
+    localStorage.removeItem('tk_dest'); // bỏ lựa chọn Calendar/Keep của bản cũ
+    markQuickDay(); route(); renderAll(); renderBanner();
     sync(false);
     setInterval(renderTasks, 60000);
   }

@@ -4,7 +4,7 @@
  * - Lưu dữ liệu vào Google Sheet (thu nhập, công việc, cài đặt)
  * - Tính thuế TNCN theo luật mới (áp dụng kỳ tính thuế 2026)
  * - Gửi mail cảnh báo khi thu nhập tiến gần mức chịu thuế
- * - Đẩy lịch lên Google Calendar + Google Tasks (danh sách DAILY TASK)
+ * - Đẩy lịch lên Google Calendar
  * - Gửi mail nhắc trước giờ diễn ra công việc 2 tiếng
  * - Đầu năm mới: tự chuyển dữ liệu năm cũ sang tab lưu trữ ThuNhap_<năm>
  *
@@ -33,6 +33,8 @@ const TAX = {
   milestones: [50, 70, 80, 90, 100],
 };
 
+const INCOME_SHORT = { luong: 'Lương', vanglai: 'Thù lao vãng lai', kinhdoanh: 'Freelance', mienthue: 'Không chịu thuế' };
+
 const INCOME_CATS = {
   luong:     'Lương / thù lao có HĐLĐ (công ty)',
   vanglai:   'Thù lao vãng lai từ tổ chức (không HĐ / HĐ < 3 tháng)',
@@ -52,7 +54,7 @@ const TASK_TYPES = {
 
 const SHEETS = {
   income:   { name: 'ThuNhap',  cols: ['id', 'createdAt', 'date', 'content', 'amount', 'category', 'insurance', 'withheld', 'note'] },
-  tasks:    { name: 'CongViec', cols: ['id', 'createdAt', 'title', 'type', 'start', 'end', 'allDay', 'location', 'note', 'calendarEventId', 'taskId', 'reminderSent', 'toCalendar', 'toKeep'] },
+  tasks:    { name: 'CongViec', cols: ['id', 'createdAt', 'title', 'type', 'start', 'end', 'allDay', 'location', 'note', 'calendarEventId', 'reminderSent'] },
   settings: { name: 'CaiDat',   cols: ['key', 'value'] },
   summary:  { name: 'TongKet',  cols: ['year', 'wage', 'insurance', 'deduction', 'taxable', 'estimatedTax', 'withheld', 'balance', 'business', 'exempt', 'archivedAt'] },
 };
@@ -87,7 +89,6 @@ const HANDLERS = {
       tasks: readAll_(SHEETS.tasks).map(taskOut_),
       settings: { dependents: Number(getSetting_('dependents') || 0) },
       sheetUrl: ss_().getUrl(),
-      keepUrl: CONFIG.KEEP_URL,
     };
   },
   saveSettings: function (d) {
@@ -106,8 +107,7 @@ function addIncome_(d) {
   const amount = Math.round(Number(d.amount));
   if (!(amount > 0)) throw new Error('Số tiền không hợp lệ.');
   if (!INCOME_CATS[d.category]) throw new Error('Loại thu nhập không hợp lệ.');
-  const content = String(d.content || '').trim();
-  if (!content) throw new Error('Thiếu nội dung.');
+  const content = String(d.content || '').trim() || INCOME_SHORT[d.category]; // nội dung không bắt buộc
   const date = parseDate_(d.date);
   const year = date.getFullYear();
 
@@ -221,15 +221,11 @@ function addTask_(d) {
   else end.setTime(start.getTime() + Math.max(15, Number(d.duration) || 60) * 60000);
   const location = String(d.location || '');
   const note = String(d.note || '');
-  const toCalendar = d.toCalendar !== false;
-  const toKeep = d.toKeep !== false;
-  if (!toCalendar && !toKeep) throw new Error('Chọn ít nhất 1 nơi lưu: Calendar hoặc Keep.');
   const description = (note ? note + '\n\n' : '') + 'Loại: ' + label + '\n— Tạo bởi Trợ lý ' + CONFIG.OWNER_NAME;
 
-  const result = { calendar: false, tasks: false, toCalendar: toCalendar, toKeep: toKeep, errors: [] };
-  let eventId = '', taskId = '';
-
-  if (toCalendar) try {
+  const result = { calendar: false, errors: [] };
+  let eventId = '';
+  try {
     const cal = CalendarApp.getDefaultCalendar();
     const evTitle = '[' + label + '] ' + title;
     const ev = allDay
@@ -243,18 +239,7 @@ function addTask_(d) {
     result.calendar = true;
   } catch (err) { result.errors.push('Calendar: ' + err.message); }
 
-  if (toKeep) try {
-    const timeLabel = allDay ? '' : Utilities.formatDate(start, TZ, 'HH:mm') + ' ';
-    const t = Tasks.Tasks.insert({
-      title: timeLabel + title + ' (' + label + ')',
-      notes: description + (location ? '\nĐịa điểm: ' + location : ''),
-      due: Utilities.formatDate(start, TZ, 'yyyy-MM-dd') + 'T00:00:00.000Z',
-    }, taskListId_());
-    taskId = t.id;
-    result.tasks = true;
-  } catch (err) { result.errors.push('Google Tasks: ' + err.message); }
-
-  const row = [uid_(), new Date(), title, type, start, end, allDay, location, note, eventId, taskId, false, toCalendar, toKeep];
+  const row = [uid_(), new Date(), title, type, start, end, allDay, location, note, eventId, false];
   sheet_(SHEETS.tasks).appendRow(row);
 
   // Nếu công việc diễn ra trong vòng 2 tiếng tới: nhắc ngay
@@ -269,24 +254,8 @@ function deleteTask_(d) {
   if (t.calendarEventId) {
     try { const ev = CalendarApp.getDefaultCalendar().getEventById(t.calendarEventId); if (ev) ev.deleteEvent(); } catch (e) { console.error(e); }
   }
-  if (t.taskId) {
-    try { Tasks.Tasks.remove(taskListId_(), t.taskId); } catch (e) { console.error(e); }
-  }
   sheet_(SHEETS.tasks).deleteRow(t._row);
   return { id: d.id };
-}
-
-function taskListId_() {
-  const props = PropertiesService.getScriptProperties();
-  const cached = props.getProperty('TASKLIST_ID');
-  if (cached) {
-    try { Tasks.Tasklists.get(cached); return cached; } catch (e) { /* danh sách bị xoá → tạo lại */ }
-  }
-  const lists = (Tasks.Tasklists.list({ maxResults: 100 }).items) || [];
-  let found = lists.filter(function (l) { return l.title === CONFIG.TASKLIST_NAME; })[0];
-  if (!found) found = Tasks.Tasklists.insert({ title: CONFIG.TASKLIST_NAME });
-  props.setProperty('TASKLIST_ID', found.id);
-  return found.id;
 }
 
 /* Chạy mỗi 10 phút: gửi mail nhắc trước 2 tiếng */
@@ -398,7 +367,6 @@ function setup() {
   ScriptApp.newTrigger('sendReminders').timeBased().everyMinutes(10).create();
   ScriptApp.newTrigger('yearEndRollover').timeBased().everyDays(1).atHour(0).inTimezone(TZ).create();
 
-  taskListId_();
   MailApp.sendEmail(CONFIG.ALERT_EMAIL, '✅ Trợ lý ' + CONFIG.OWNER_NAME + ' đã cài đặt xong',
     'Google Sheet dữ liệu: ' + ss.getUrl() + '\nNhắc lịch: mỗi 10 phút kiểm tra, gửi trước 2 tiếng.\nLưu trữ cuối năm: tự động lúc 0h mỗi ngày (chỉ chạy khi có dữ liệu năm cũ).');
   console.log('Sheet: ' + ss.getUrl());
@@ -496,8 +464,7 @@ function taskOut_(r) {
     id: r.id, title: r.title, type: r.type, allDay: r.allDay === true,
     start: Utilities.formatDate(start, TZ, "yyyy-MM-dd'T'HH:mm"), end: Utilities.formatDate(end, TZ, "yyyy-MM-dd'T'HH:mm"),
     location: r.location || '', note: r.note || '', reminderSent: String(r.reminderSent),
-    calendar: !!r.calendarEventId, tasks: !!r.taskId,
-    toCalendar: r.toCalendar !== false, toKeep: r.toKeep !== false,
+    calendar: !!r.calendarEventId,
   };
 }
 
