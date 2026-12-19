@@ -1,0 +1,7 @@
+# Cấu hình riêng (email, mã truy cập) – không đưa lên GitHub
+apps-script/Config.gs
+*.gdoc
+*.gsheet
+desktop.ini
+.DS_Store
+.claude/

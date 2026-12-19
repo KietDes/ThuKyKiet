@@ -1,0 +1,67 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Test – Thư Ký Kiệt</title>
+<style>
+  body { font: 14px/1.5 system-ui, sans-serif; margin: 20px; color: #0D0D0D; }
+  h1 { font-size: 20px; } h2 { font-size: 15px; margin: 18px 0 6px; }
+  .pass { color: #067647; } .fail { color: #D92D20; font-weight: 700; }
+  #summary { font-size: 18px; font-weight: 800; padding: 10px 14px; border-radius: 10px; background: #F2F4F7; }
+  iframe { width: 390px; height: 760px; border: 1px solid #ddd; border-radius: 12px; margin-top: 16px; }
+  pre { white-space: pre-wrap; margin: 2px 0 2px 16px; color: #555; }
+</style>
+</head>
+<body>
+<h1>Bộ test Thư Ký Kiệt</h1>
+<p>Chạy toàn bộ backend (Code.gs) trên Google giả lập, so sánh công thức thuế 2 phía, rồi test giao diện thật trong khung bên dưới.</p>
+<div id="summary">Đang chạy…</div>
+<div id="log"></div>
+<iframe id="app" title="App under test"></iframe>
+
+<script src="mocks.js"></script>
+<script src="../assets/tax.js"></script>
+<script>
+/* ---------- mini test runner ---------- */
+const T = { pass: 0, fail: 0, failures: [] };
+let section = '';
+function h(title) { section = title; const e = document.createElement('h2'); e.textContent = title; document.getElementById('log').appendChild(e); }
+function line(ok, msg, extra) {
+  const d = document.createElement('div'); d.className = ok ? 'pass' : 'fail';
+  d.textContent = (ok ? '✔ ' : '✘ ') + msg; document.getElementById('log').appendChild(d);
+  if (extra) { const p = document.createElement('pre'); p.textContent = extra; document.getElementById('log').appendChild(p); }
+}
+function ok(cond, msg, extra) { if (cond) T.pass++; else { T.fail++; T.failures.push(section + ' › ' + msg); } line(!!cond, msg, cond ? '' : extra); }
+function eq(a, b, msg) { const s = JSON.stringify(a) === JSON.stringify(b); ok(s, msg, 'nhận: ' + JSON.stringify(a) + '\nmong đợi: ' + JSON.stringify(b)); }
+function throws(fn, re, msg) { try { fn(); ok(false, msg, 'không ném lỗi'); } catch (e) { ok(re.test(e.message), msg, e.message); } }
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+async function until(fn, ms, label) { const t0 = Date.now(); while (Date.now() - t0 < (ms || 4000)) { try { if (fn()) return true; } catch (e) {} await sleep(50); } throw new Error('Hết giờ chờ: ' + label); }
+
+/* nạp Config + Code.gs thành script inline để const toàn cục dùng chung */
+async function loadGs(paths) {
+  for (const p of paths) {
+    const code = await (await fetch(p, { cache: 'no-store' })).text();
+    const s = document.createElement('script'); s.textContent = code + '\n//# sourceURL=' + p;
+    document.head.appendChild(s);
+  }
+}
+const call = (action, data, token) => JSON.parse(doPost({ postData: { contents: JSON.stringify({ token: token || CONFIG.API_TOKEN, action, data }) } }).getContent());
+</script>
+<script src="backend.test.js"></script>
+<script src="e2e.test.js"></script>
+<script>
+(async function main() {
+  try {
+    await loadGs(['../apps-script/Config.example.gs', '../apps-script/Code.gs']);
+    await runBackendTests();
+    await runE2ETests();
+  } catch (e) { T.fail++; T.failures.push('CRASH: ' + e.message); line(false, 'Crash: ' + e.message, e.stack); }
+  const s = document.getElementById('summary');
+  s.textContent = (T.fail ? '✘ ' : '✔ ') + T.pass + ' đạt, ' + T.fail + ' lỗi';
+  s.style.background = T.fail ? '#FEE4E2' : '#DCFAE6';
+  window.__TEST_RESULT__ = { pass: T.pass, fail: T.fail, failures: T.failures };
+})();
+</script>
+</body>
+</html>
