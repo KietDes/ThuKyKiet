@@ -1,93 +1,93 @@
-# BỘ NÃO DỰ ÁN – THƯ KÝ KIỆT (Thuế TNCN)
+# BỘ NÃO DỰ ÁN – THUẾ TNCN (Thư Ký Kiệt)
 
 > File này là "bộ nhớ" của dự án. Ai (người hoặc AI) sửa code cũng đọc file này trước, và cập nhật lại khi có thay đổi quan trọng.
 > Nhật ký thay đổi: [docs/CHANGELOG.md](docs/CHANGELOG.md) · Các quyết định & lý do: [docs/DECISIONS.md](docs/DECISIONS.md)
 
 ## 1. Dự án là gì
-Công cụ theo dõi **thu nhập & thuế thu nhập cá nhân** cho **chủ dự án** (brand **TKUP**), dùng chủ yếu trên **điện thoại**.
-- Web: **https://kietdes.github.io/ThuKyKiet/** (GitHub Pages, repo `KietDes/ThuKyKiet`, nhánh `main`, thư mục gốc)
-- Nhập khoản thu → tính % đã dùng mức giảm trừ, tiền còn lại trước khi chịu thuế, thuế ước tính cả năm, phải nộp thêm hay được hoàn, tình trạng quyết toán. Mail cảnh báo khi chạm mốc. Đầu năm mới tự lưu trữ năm cũ.
-- **Phần ghi chú công việc / Calendar / mail nhắc đã bỏ ngày 22/12/2026** theo yêu cầu (tập trung thuế). Google Keep bỏ từ 19/12/2026. Đừng thêm lại nếu Kiệt không yêu cầu.
+Công cụ cá nhân theo dõi **thu nhập & thuế thu nhập cá nhân** (brand **TKUP**), dùng chủ yếu trên **điện thoại**.
+- Web: **https://kietdes.github.io/ThuKyKiet/** (GitHub Pages, repo `KietDes/ThuKyKiet`, nhánh `main`, thư mục gốc). **Repo công khai.**
+- Nhập khoản thu → % đã dùng mức giảm trừ, tiền còn lại trước khi chịu thuế, thuế cả năm (tới từng đồng), đã bị trừ bao nhiêu, phải nộp thêm hay được hoàn, tình trạng quyết toán.
+- **Cẩm nang** (`#camnang`): tóm tắt luật và cách quyết toán, mục nào cũng ghi nguồn. **Hỏi đáp** (bong bóng góc dưới): trả lời từ nội dung đã kiểm chứng + tính bằng công thức của app.
+- Tự theo thời gian: qua 0h ngày 1/1 app tự sang năm mới, dữ liệu năm cũ giữ nguyên (chọn lại ở ô năm). Tháng 1–4 nhắc quyết toán năm vừa qua.
+- **Đã bỏ** (đừng thêm lại nếu chủ dự án không yêu cầu): ghi chú công việc / Calendar / mail nhắc (22/12/2026), Google Keep (19/12/2026), **kết nối Google Apps Script + Google Sheet + mail cảnh báo (v3.0, 22/12/2026)**.
 
 ## 2. Kiến trúc
 ```
-Điện thoại / trình duyệt ──fetch POST (text/plain, JSON)──▶ Google Apps Script Web App (Code.gs)
-  index.html + assets/*                                       ├─ Google Sheet "THƯ KÝ KIỆT – Thuế TNCN" (nguồn dữ liệu chính)
-  (GitHub Pages, tĩnh, có CSP)                                ├─ MailApp → Gmail cá nhân (ALERT_EMAIL trong Config.gs)
-  localStorage: cấu hình + cache                              └─ Trigger: yearEndRollover (0h hằng ngày)
+Điện thoại / trình duyệt
+  index.html + assets/*  (GitHub Pages, trang tĩnh)
+  └─ localStorage của chính máy đó: tk_data (mọi số liệu), tk_hide (đang ẩn số tiền)
+KHÔNG có máy chủ, KHÔNG gọi mạng: CSP đặt connect-src 'none'.
 ```
-- **Chưa kết nối** (chưa nhập URL + mã ở ⚙): app chạy trên máy, lưu `localStorage.tk_local`. Khi kết nối lần đầu, app hỏi rồi đẩy dữ liệu tạm lên Google.
-- **Đã kết nối**: Sheet là nguồn chính. `localStorage.tk_cache` chỉ là bản cache để mở nhanh. Nút "Ngắt kết nối trên máy này" xoá `tk_conf` + `tk_cache`.
-- Khoá localStorage khác: `tk_hide` (đang ẩn số tiền). `tk_dest` là khoá cũ, app tự xoá.
-- **Tài khoản**: Apps Script triển khai dưới **tài khoản Google Workspace công việc**. Mail gửi tới **Gmail cá nhân (ALERT_EMAIL trong Config.gs)**.
+- Dữ liệu chỉ nằm trên máy người dùng. Giữ an toàn bằng **Sao lưu ra file** / **Khôi phục từ file** trong ⚙ (file `.json`, gộp theo `id`, không sinh trùng).
+- App gọi `navigator.storage.persist()` và nhắc thêm vào màn hình chính (iPhone có thể tự xoá dữ liệu web lâu không mở).
+- Khoá cũ `tk_local` được chuyển sang `tk_data`; `tk_conf`, `tk_cache`, `tk_dest` (bản có kết nối Google) tự bị xoá.
 
 ## 3. Bản đồ file
 | File | Vai trò |
 |---|---|
-| `index.html` | 1 màn hình `#view-thue` + `#view-caidat` (mở bằng `#caidat`). Có CSP + no-referrer |
-| `assets/style.css` | Mobile-first, tối giản. `.hide-money .m` làm mờ số tiền |
-| `assets/tax.js` | **Công thức thuế** frontend: `TaxVN.calcTax`, `suggestWithheld`, `settlement`, `parseMoney`, `progressive` |
-| `assets/app.js` | Giao diện: nhập / sửa / xoá, giảm trừ, CSV, ẩn số tiền, kết nối, chế độ chưa kết nối |
-| `apps-script/Code.gs` | Backend: API `doPost`, thuế (bản sao của tax.js), mail cảnh báo, lưu trữ cuối năm, `setup()` |
-| `apps-script/Config.gs` | **BÍ MẬT – không lên GitHub** (.gitignore): ALERT_EMAIL, API_TOKEN, SHEET_FOLDER_NAME, OWNER_NAME |
-| `apps-script/DAN-VAO-APPS-SCRIPT.gs` | **BÍ MẬT – không lên GitHub**: Config.gs + Code.gs gộp sẵn để dán 1 lần. Tạo lại sau mỗi lần sửa Code.gs (lệnh ở mục 6) |
-| `apps-script/Config.example.gs` | Mẫu cấu hình để commit |
-| `apps-script/appsscript.json` | Manifest: timezone Asia/Ho_Chi_Minh, V8, web app (không dùng Advanced Service nào) |
-| `tests/run.html` | **Bộ test**: mở `/tests/run.html` qua http server → phải ra "✔ N đạt, 0 lỗi". Tự nạp bản mới nhất của file |
-| `tests/mocks.js` | Giả lập SpreadsheetApp (bỏ dấu `'` đầu chuỗi như Sheet thật, ghi lại công thức lọt vào), MailApp, ScriptApp, Utilities… |
-| `tests/backend.test.js` | Test Code.gs + tax.js: thuế, giảm trừ, quyết toán, API, bảo mật, cảnh báo, sửa, lưu trữ cuối năm |
-| `tests/e2e.test.js` | Test giao diện thật trong iframe 390px nối với backend giả lập |
+| `index.html` | `#view-thue` (màn hình chính), `#view-camnang`, `#view-caidat`, khung hỏi đáp `#chat`. Có CSP + no-referrer + noindex |
+| `assets/tax.js` | **Nơi duy nhất chứa con số của luật** (`TaxVN.RULES` theo từng năm) và công thức: `calcTax`, `tiers`, `progressive`, `monthlyWageTax`, `suggestWithheld`, `settlement`, `parseMoney`. Chỉ dùng số nguyên |
+| `assets/kb.js` | **Nội dung luật** cho Cẩm nang và Hỏi đáp (`KB.guide`, `KB.qa`). Con số lấy từ `TaxVN`, không gõ tay lần hai. Mỗi mục có `src` (văn bản + link đã đọc) |
+| `assets/app.js` | Giao diện: nhập / sửa / xoá, tổng kết, người phụ thuộc theo năm, sao lưu / khôi phục, CSV, ẩn số tiền, tự sang năm mới (`tick`) |
+| `assets/chat.js` | Hỏi đáp chạy trên máy: nhận câu hỏi tính tiền (`parseCalc`), khớp từ khoá (`match`), không khớp thì đưa link tìm Google giới hạn trong trang chính thống. **Không gọi AI** |
+| `assets/style.css` | Mobile-first, tối giản |
+| `tests/run.html` | **Bộ test**: mở `/tests/run.html` qua http server → phải ra "0 lỗi" |
+| `tests/tax.test.js` | Công thức thuế: từng năm, tới từng đồng, đối chiếu cách tính độc lập bằng BigInt trên 2.000 số ngẫu nhiên |
+| `tests/kb.test.js` | Nội dung: mục nào cũng có nguồn, con số khớp công thức, mọi cách hỏi mẫu ra đúng câu trả lời, câu ngoài phạm vi không bị đoán bừa |
+| `tests/e2e.test.js` | Giao diện thật trong khung 390px: nhập, sửa, giảm trừ, sao lưu → xoá → khôi phục, sang năm mới, cẩm nang, hỏi đáp, 0 lần gọi mạng |
 | `manifest.webmanifest`, `assets/icon-*.png` | Cài lên màn hình chính như app (PWA) |
+| `apps-script/` (chỉ còn trên máy, đã .gitignore) | File cấu hình cũ của bản có Google. Không dùng nữa, **không bao giờ commit** |
 
-## 4. API (POST tới URL Web App)
-Body: `{"token": API_TOKEN, "action": "...", "data": {...}}` → trả về `{"ok": true, "data": ...}` hoặc `{"ok": false, "error": "..."}`.
+## 4. Dữ liệu
+`localStorage.tk_data` = `{ v: 2, incomes: [...], deps: { "<năm>": { n, months } }, lastBackup, dirty }`
 
-| action | data | ghi chú |
+Mỗi khoản: `{ id, date (yyyy-MM-dd), content, category, kind, amount, insurance, withheld }`.
+- `category`: `luong`, `vanglai`, `kinhdoanh` (chỉ dùng khi **có đăng ký kinh doanh**), `mienthue`, `giamtru` (cần `kind`: `tuthien`, `yte`, `giaoduc`, `huutri`).
+- `insurance` chỉ có ở `luong`; `withheld` chỉ có ở `luong` / `vanglai` và ≤ `amount`. Mọi số tiền là số nguyên đồng.
+- File sao lưu: `{ app: "thue-tncn", v: 2, exportedAt, incomes, deps }`. Khôi phục luôn đi qua `cleanIncome` (bỏ dòng sai, ngày không có thật, số vô lý).
+
+## 5. Quy định thuế đang áp dụng (kiểm chứng ngày 22/12/2026)
+Bảng số nằm trong `TaxVN.RULES` (tax.js). Tóm tắt:
+
+| Nội dung | 2020–2025 | Từ 2026 |
 |---|---|---|
-| `bootstrap` | – | `{incomes, settings:{dependents}, sheetUrl}` |
-| `addIncome` | `date(yyyy-MM-dd), content, amount, category, kind, insurance, withheld` | `content` trống → tự đặt theo loại; trả `{income, alertSent}` |
-| `updateIncome` | `id` + các trường như `addIncome` | sửa đúng dòng, giữ `createdAt`; trả `{income, alertSent}` |
-| `deleteIncome` | `id` | |
-| `saveSettings` | `dependents` (0–20) | |
+| Giảm trừ bản thân / người phụ thuộc (tháng) | 11 tr / 4,4 tr (NQ 954/2020) | 15,5 tr / 6,2 tr (NQ 110/2025, Luật 109/2025) |
+| Biểu lũy tiến theo tháng | 7 bậc: 5/10/18/32/52/80 tr → 5–35% | 5 bậc: 10/30/60/100 tr → 5/10/20/30/35% (Luật 109/2025 Điều 9) |
+| Giảm trừ khác | từ thiện; hưu trí tự nguyện ≤ 1 tr/tháng | từ thiện; y tế ≤ 23 tr/năm; học phí ≤ 24 tr/năm; hưu trí + BH nhân thọ ≤ 3 tr/tháng (NĐ 253/2026 Điều 46, 49) |
+| Kinh doanh (có đăng ký) | ≤ 100 tr không thuế; trên đó 2% **toàn bộ** doanh thu (TT 40/2021) | ≤ 1 tỷ không thuế; trên đó 2% **phần vượt** (NĐ 68/2026, NĐ 141/2026); **giảm 30% năm 2026, 2027** (NĐ 398/2026); trên 3 tỷ tính theo thu nhập → app không ước tính |
+| Vãng lai không phải quyết toán | bình quân ≤ 10 tr/tháng | bình quân ≤ 15 tr/tháng (NĐ 253/2026 Điều 51) |
 
-Loại (`category`): `luong`, `vanglai`, `kinhdoanh` (freelance), `mienthue`, `giamtru` (khoản giảm trừ, cần `kind`: `tuthien`, `yte`, `giaoduc`, `huutri`).
-`insurance` chỉ nhận cho `luong`; `withheld` chỉ nhận cho `luong`/`vanglai` và ≤ `amount`.
-
-Google Sheet gồm các tab: `ThuNhap`, `CaiDat`, `TongKet`, `ThuNhap_<năm>` (lưu trữ). Thứ tự cột theo `SHEETS` trong Code.gs. **Chỉ thêm cột vào cuối**, không chèn giữa.
-
-## 5. Quy định thuế đang áp dụng (kỳ tính thuế 2026, cập nhật 22/12/2026)
-- Giảm trừ bản thân **15,5 tr/tháng (186 tr/năm)**, người phụ thuộc **6,2 tr/tháng**. NQ 110/2025/UBTVQH15.
-- Biểu lũy tiến **5 bậc** theo tháng: ≤10 tr 5% · 10–30 tr 10% · 30–60 tr 20% · 60–100 tr 30% · >100 tr 35%. Luật 109/2025/QH15. Quyết toán năm dùng biểu tháng × 12.
-- Thu nhập tính thuế = lương + vãng lai − bảo hiểm bắt buộc − giảm trừ gia cảnh − giảm trừ khác. NĐ 253/2026 Điều 46.
-- Giảm trừ khác (NĐ 253/2026 Điều 46, 49): từ thiện/nhân đạo/khuyến học theo chứng từ (không giới hạn); y tế ≤ 23 tr/năm; học phí ≤ 24 tr/năm; hưu trí bổ sung, hưu trí tự nguyện, BH nhân thọ ≤ 3 tr/tháng (36 tr/năm). Từ thiện, y tế, học phí phải tự quyết toán (Điều 51.3).
-- Vãng lai: khấu trừ 10% khi mỗi lần trả **≥ 5 tr** từ 01/7/2026 (trước đó ≥ 2 tr). NĐ 253/2026 Điều 50.
-- Không phải quyết toán (Điều 51.1): số phải nộp < số đã nộp và không đòi hoàn; hoặc vãng lai nơi khác bình quân ≤ 15 tr/tháng đã bị trừ 10%.
-- Hạn tự quyết toán: ngày cuối tháng 4 năm sau.
-- Cá nhân kinh doanh / freelance: doanh thu **≤ 1 tỷ/năm** không nộp thuế; trên 1 tỷ ước tính 2% phần vượt (ngành dịch vụ). NĐ 68/2026, sửa bởi NĐ 141/2026.
+- Thu nhập tính thuế = lương + vãng lai − bảo hiểm bắt buộc − giảm trừ gia cảnh − giảm trừ khác. Quyết toán năm dùng biểu tháng × 12. Giảm trừ bản thân luôn đủ 12 tháng (NĐ 253/2026 Điều 48).
+- Vãng lai: khấu trừ 10% khi mỗi lần trả ≥ 5 tr từ 01/7/2026 (trước đó ≥ 2 tr). NĐ 253/2026 Điều 50.
+- **Làm tự do chưa đăng ký kinh doanh** → thu nhập là tiền lương, tiền công (NĐ 253/2026 Điều 8 khoản 2) → nhập ở "Vãng lai".
+- Từ thiện, y tế, học phí chỉ được trừ khi tự quyết toán (Điều 51 khoản 3).
+- Hạn tự quyết toán: ngày cuối tháng 4 năm sau, trùng ngày nghỉ thì dời sang ngày làm việc kế tiếp (NĐ 252/2026 Điều 10, Điều 3). Mẫu 02/QTT-TNCN (TT 89/2026). Đăng ký người phụ thuộc trước 31/12 của năm tính thuế, mẫu 20-ĐKT (TT 90/2026).
 - "Thuế đã bị trừ" chỉ cộng từ khoản lương và vãng lai.
-- Mốc mail cảnh báo: 50/70/80/90/100% mức giảm trừ. Từ 90% trở lên, mỗi khoản lương/vãng lai mới đều gửi mail. Doanh thu freelance: mốc 80/100% của 1 tỷ.
+- Mốc báo trong app: 50/70/80/90/100% mức giảm trừ; doanh thu kinh doanh 80/100% của ngưỡng.
 
 ## 6. Quy tắc khi sửa code (BẮT BUỘC)
-1. **Đổi luật thuế** → sửa **cả** `assets/tax.js` và khối `TAX`/`calcTax_` trong `apps-script/Code.gs`, cập nhật mục 5 ở trên, phần quy định trong `index.html` và README. Test tự so sánh 2 phía trên 300 bộ dữ liệu ngẫu nhiên.
-2. **Sau mỗi thay đổi**: chạy `python -m http.server 5517` rồi mở `http://localhost:5517/tests/run.html`. Phải đạt **0 lỗi** mới được push.
-3. **Đổi CSS/JS** → tăng `?v=N` ở các thẻ `<link>`/`<script>` trong `index.html` (hiện là `v=9`), để điện thoại không giữ bản cũ.
-4. **Không bao giờ** commit `apps-script/Config.gs`, `apps-script/DAN-VAO-APPS-SCRIPT.gs`, link Google Sheet, hay ghi email / mã truy cập vào file public. Trước khi commit, quét bí mật bằng `git grep --cached` các chuỗi trong Config.gs.
-5. **Ít thao tác nhất**: mỗi form chỉ để lộ ô bắt buộc; giá trị mặc định thông minh (hôm nay, tự gợi ý thuế đã trừ); ô phụ nằm trong `<details>` có dòng tóm tắt giá trị; báo kết quả bằng toast, không thêm hộp/nút thừa.
-6. Giữ giao diện **mobile-first, tối giản**: vùng bấm ≥ 44px, chữ ô nhập/ô chọn ≥ 16px (tránh iOS tự zoom), không tràn ngang ở 375px. Màu brand: Sky Blue `#0A84FF`, Power Black `#0D0D0D`, Hope Yellow `#FFC928`, xanh đậm `#003B8E`. Font: Montserrat cho tiêu đề, Roboto cho nội dung.
-7. Không phần tử `position: fixed` nào được nằm trong phần tử có `backdrop-filter`/`transform`.
-8. **CSP**: không dùng `<script>` nội tuyến, `onclick=`, hay thuộc tính `style="…"` trong chuỗi HTML (bị chặn). Gán style bằng `el.style.x = …` trong JS. Gọi mạng chỉ tới `script.google.com` / `script.googleusercontent.com`; muốn thêm nơi khác phải sửa CSP trong `index.html`.
-9. Code.gs sửa xong:
-   - tạo lại file dán: `{ printf '/* FILE GỘP ĐỂ DÁN VÀO APPS SCRIPT – KHÔNG ĐƯA LÊN GITHUB */\n\n'; cat apps-script/Config.gs; echo; cat apps-script/Code.gs; } > apps-script/DAN-VAO-APPS-SCRIPT.gs`
-   - dán lên script.google.com → **Triển khai → Quản lý → ✏️ → Phiên bản mới** (giữ nguyên URL). Nếu thêm trigger hoặc quyền mới, chạy lại `setup()` (an toàn, không nhân đôi).
-10. Toàn bộ chữ trên giao diện và trong mail viết **tiếng Việt có dấu**.
+1. **Đổi luật thuế** → sửa `RULES` trong `assets/tax.js` trước, rồi rà câu chữ và nguồn trong `assets/kb.js` (đổi `KB.updated`), cập nhật mục 5 ở trên và README.
+2. **Nội dung luật phải kiểm chứng**: chỉ viết vào `kb.js` điều đã mở và đọc ở văn bản hoặc trang chính thống, ghi `src`. Chưa kiểm chứng thì không viết. Hỏi đáp không được đoán: không khớp thì trả "chưa có câu trả lời đã kiểm chứng".
+3. **Sau mỗi thay đổi**: chạy `python -m http.server 5517` rồi mở `http://localhost:5517/tests/run.html`. Phải **0 lỗi** mới được push.
+4. **Đổi CSS/JS** → tăng `?v=N` ở các thẻ `<link>`/`<script>` trong `index.html` (hiện là `v=10`), để điện thoại không giữ bản cũ.
+5. **Riêng tư (repo công khai)**: không ghi họ tên đầy đủ, email, số điện thoại, nơi làm việc, số liệu thu nhập thật vào bất kỳ file nào được commit (kể cả dữ liệu mẫu trong test). Không commit thư mục `apps-script/`. Trước khi commit, quét `git grep --cached` các chuỗi nhạy cảm.
+6. **Không gọi mạng**: giữ `connect-src 'none'`. Muốn thêm tính năng cần mạng phải hỏi chủ dự án trước.
+7. **Ít thao tác nhất**: mỗi form chỉ để lộ ô bắt buộc; giá trị mặc định thông minh (hôm nay, tự gợi ý thuế đã trừ); ô phụ nằm trong `<details>` có dòng tóm tắt giá trị; báo kết quả bằng toast.
+8. Giữ giao diện **mobile-first, tối giản**: vùng bấm ≥ 44px, chữ ô nhập/ô chọn ≥ 16px (tránh iOS tự zoom), không tràn ngang ở 375px. Màu brand: Sky Blue `#0A84FF`, Power Black `#0D0D0D`, Hope Yellow `#FFC928`, xanh đậm `#003B8E`. Font: Montserrat cho tiêu đề, Roboto cho nội dung.
+9. Không phần tử `position: fixed` nào được nằm trong phần tử có `backdrop-filter`/`transform`.
+10. **CSP**: không dùng `<script>` nội tuyến, `onclick=`, hay thuộc tính `style="…"` trong chuỗi HTML (bị chặn). Gán style bằng `el.style.x = …` trong JS.
+11. Số tiền hiển thị ở bảng tổng kết và cách tính là **số đầy đủ tới từng đồng**; chỉ viết gọn (tr, tỷ) khi không làm mất chữ số nào.
+12. Toàn bộ chữ trên giao diện viết **tiếng Việt có dấu**.
 
 ## 7. Giới hạn đã biết
-- Số thuế là **ước tính**, không thay thế quyết toán. Năm đang chạy ghi "Tạm tính tới nay" vì giảm trừ cả năm được áp ngay từ đầu năm.
-- Thuế freelance trên 1 tỷ dùng tỷ lệ 2% (dịch vụ); ngành khác tỷ lệ khác hoặc có thể chọn 15% trên thu nhập.
-- Không tự đọc chứng từ khấu trừ; Kiệt tự nhập số thuế đã bị trừ (app gợi ý sẵn).
-- Quota MailApp (Workspace ~1.500 mail/ngày) dư sức cho mục đích cá nhân.
+- Số thuế là **ước tính** trên số liệu người dùng nhập, không thay thế tờ khai quyết toán. Năm đang chạy ghi "Tạm tính tới nay".
+- Dữ liệu nằm trên 1 máy: đổi máy hoặc xoá dữ liệu trình duyệt là mất nếu chưa sao lưu. Không đồng bộ giữa các máy.
+- Không còn mail cảnh báo (thay bằng thông báo ngay trong app khi chạm mốc).
+- Thuế kinh doanh chỉ ước tính theo tỷ lệ 2% ngành dịch vụ; không ước tính khi doanh thu trên 3 tỷ.
+- Hỏi đáp chỉ trả lời được các câu có trong `kb.js`; câu khác dẫn sang tìm kiếm Google trên trang chính thống.
+- Chưa kiểm chứng được: ngày chính xác hạn quyết toán 2026 sau kỳ nghỉ lễ 30/4–1/5/2027; hậu quả khi đăng ký người phụ thuộc sau 31/12. Cẩm nang không khẳng định hai điểm này.
 
 ## 8. Ý tưởng tiếp theo (chưa làm)
 - Biểu đồ thu nhập theo tháng; xuất PDF tổng kết năm.
 - Ước tính thuế cả năm theo xu hướng các tháng đã nhập (dự phóng).
-- Nhắc mốc hạn quyết toán (đầu tháng 3, đầu tháng 4).
+- Rà lại `kb.js` mỗi đầu năm và khi có văn bản mới (ngưỡng kinh doanh từ 2027 có thể đổi).

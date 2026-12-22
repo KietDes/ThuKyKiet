@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Test – Thư Ký Kiệt</title>
+<title>Test – Thuế TNCN</title>
 <style>
   body { font: 14px/1.5 system-ui, sans-serif; margin: 20px; color: #0D0D0D; }
   h1 { font-size: 20px; } h2 { font-size: 15px; margin: 18px 0 6px; }
@@ -14,13 +14,12 @@
 </style>
 </head>
 <body>
-<h1>Bộ test Thư Ký Kiệt</h1>
-<p>Chạy toàn bộ backend (Code.gs) trên Google giả lập, so sánh công thức thuế 2 phía, rồi test giao diện thật trong khung bên dưới.</p>
+<h1>Bộ test Thuế TNCN</h1>
+<p>Kiểm tra công thức thuế tới từng đồng, nội dung hỏi đáp, rồi thử giao diện thật trong khung bên dưới (khổ điện thoại 390px).</p>
 <div id="summary">Đang chạy…</div>
 <div id="log"></div>
 <iframe id="app" title="App under test"></iframe>
 
-<script src="mocks.js"></script>
 <script>
 /* ---------- mini test runner ---------- */
 const T = { pass: 0, fail: 0, failures: [] };
@@ -37,8 +36,8 @@ function throws(fn, re, msg) { try { fn(); ok(false, msg, 'không ném lỗi'); 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 async function until(fn, ms, label) { const t0 = Date.now(); while (Date.now() - t0 < (ms || 4000)) { try { if (fn()) return true; } catch (e) {} await sleep(50); } throw new Error('Hết giờ chờ: ' + label); }
 
-/* nạp Config + Code.gs thành script inline để const toàn cục dùng chung */
-async function loadGs(paths) {
+/* nạp script của app vào trang test (luôn lấy bản mới nhất) */
+async function loadJs(paths) {
   for (const p of paths) {
     const code = await (await fetch(p, { cache: 'no-store' })).text();
     const s = document.createElement('script'); s.textContent = code + '\n//# sourceURL=' + p;
@@ -51,16 +50,14 @@ async function freshAssets() {
   const urls = Array.from(html.matchAll(/(?:src|href)="(assets\/[^"]+)"/g)).map((m) => '../' + m[1]);
   await Promise.all(urls.map((u) => fetch(u, { cache: 'reload' })));
 }
-const call = (action, data, token) => JSON.parse(doPost({ postData: { contents: JSON.stringify({ token: token || CONFIG.API_TOKEN, action, data }) } }).getContent());
 </script>
-<script src="backend.test.js"></script>
-<script src="e2e.test.js"></script>
 <script>
 (async function main() {
   try {
     await freshAssets();
-    await loadGs(['../assets/tax.js', '../apps-script/Config.example.gs', '../apps-script/Code.gs']);
-    await runBackendTests();
+    await loadJs(['../assets/tax.js', '../assets/kb.js', 'tax.test.js', 'kb.test.js', 'e2e.test.js']);
+    await runTaxTests();
+    await runKbTests();
     await runE2ETests();
   } catch (e) { T.fail++; T.failures.push('CRASH: ' + e.message); line(false, 'Crash: ' + e.message, e.stack); }
   const s = document.getElementById('summary');

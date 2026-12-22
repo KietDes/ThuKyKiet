@@ -3,10 +3,10 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>Thuế TNCN · Thư Ký Kiệt</title>
-<meta name="robots" content="noindex, nofollow">
+<title>Thuế TNCN</title>
+<meta name="robots" content="noindex, nofollow, noarchive">
 <meta name="referrer" content="no-referrer">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data:; connect-src https://script.google.com https://script.googleusercontent.com; base-uri 'none'; form-action 'none'; object-src 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data:; connect-src 'none'; base-uri 'none'; form-action 'none'; object-src 'none'">
 <meta name="theme-color" content="#0A84FF">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
@@ -18,7 +18,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Montserrat:wght@700;800;900&family=Roboto:wght@400;500;700&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="assets/style.css?v=9">
+<link rel="stylesheet" href="assets/style.css?v=10">
 </head>
 <body>
 <header class="topbar">
@@ -33,11 +33,14 @@
   </div>
 </header>
 
-<div id="conn-banner" class="banner hidden" role="status"></div>
-
 <main>
   <!-- ============ THUẾ TNCN ============ -->
   <section id="view-thue" class="view">
+    <div class="card note hidden" id="prev-year-card">
+      <p id="prev-year-text"></p>
+      <button type="button" class="btn btn-sm" id="btn-prev-year"></button>
+    </div>
+
     <div class="card meter" id="meter-card">
       <div class="gauge">
         <svg viewBox="0 0 120 120" aria-hidden="true">
@@ -60,11 +63,12 @@
         </div>
         <label class="f">Số tiền
           <input name="amount" class="big" inputmode="decimal" enterkeyhint="done" placeholder="VD: 12.5tr hoặc 500k" required></label>
+        <p class="echo" id="amount-echo"></p>
 
         <div class="chips grid3" role="radiogroup" aria-label="Loại">
           <label><input type="radio" name="category" value="luong" checked><span>Lương</span></label>
           <label><input type="radio" name="category" value="vanglai"><span>Vãng lai</span></label>
-          <label><input type="radio" name="category" value="kinhdoanh"><span>Freelance</span></label>
+          <label><input type="radio" name="category" value="kinhdoanh"><span>Kinh doanh</span></label>
           <label><input type="radio" name="category" value="mienthue"><span>Không thuế</span></label>
           <label><input type="radio" name="category" value="giamtru"><span>Khoản giảm trừ</span></label>
         </div>
@@ -92,18 +96,19 @@
       </form>
     </div>
 
-    <div class="stats">
-      <div class="stat"><span>Thuế cả năm</span><b class="m" id="s-tax">0 đ</b></div>
-      <div class="stat"><span>Đã bị trừ</span><b class="m" id="s-withheld">0 đ</b></div>
-      <div class="stat"><span id="s-balance-label">Phải nộp thêm</span><b class="m" id="s-balance">0 đ</b></div>
-    </div>
-
-    <div class="card status">
+    <div class="card" id="sum-card">
+      <h2 class="card-title">Tổng kết năm <span id="sum-year"></span></h2>
+      <dl class="sum m">
+        <div><dt>Thuế cả năm (ước tính)</dt><dd id="s-tax">0 đ</dd></div>
+        <div><dt>Đã bị khấu trừ</dt><dd id="s-withheld">0 đ</dd></div>
+        <div class="total"><dt id="s-balance-label">Phải nộp thêm</dt><dd id="s-balance">0 đ</dd></div>
+      </dl>
       <p class="status-line" id="s-status"></p>
       <ul class="extra m" id="s-extra"></ul>
       <details class="calc">
-        <summary>Xem cách tính</summary>
+        <summary>Xem cách tính từng bước</summary>
         <table class="m" id="s-calc"></table>
+        <p class="hint" id="s-basis"></p>
       </details>
     </div>
 
@@ -116,49 +121,78 @@
       <p class="hint" id="list-hint">Chạm vào 1 khoản để sửa.</p>
     </div>
 
-    <details class="card rules">
-      <summary>Quy định thuế đang áp dụng (2026)</summary>
-      <ul>
-        <li><b>Giảm trừ gia cảnh:</b> bản thân 15,5 tr/tháng (186 tr/năm), mỗi người phụ thuộc 6,2 tr/tháng. NQ 110/2025/UBTVQH15.</li>
-        <li><b>Biểu lũy tiến 5 bậc</b> (thu nhập tính thuế/tháng): ≤10 tr 5% · 10–30 tr 10% · 30–60 tr 20% · 60–100 tr 30% · &gt;100 tr 35%. Luật 109/2025/QH15.</li>
-        <li><b>Thu nhập tính thuế</b> = lương, tiền công (kể cả vãng lai) − bảo hiểm bắt buộc − giảm trừ gia cảnh − giảm trừ khác. NĐ 253/2026 Điều 46.</li>
-        <li><b>Giảm trừ khác:</b> từ thiện, nhân đạo, khuyến học (theo chứng từ); y tế trong danh mục BHYT ≤ 23 tr/năm; học phí trong nước ≤ 24 tr/năm; hưu trí tự nguyện, bảo hiểm nhân thọ ≤ 3 tr/tháng. Muốn trừ khoản từ thiện, y tế, học phí thì phải <b>tự quyết toán</b>. NĐ 253/2026 Điều 46, 49, 51.</li>
-        <li><b>Vãng lai</b> (không HĐ hoặc HĐ dưới 3 tháng): nơi trả trừ 10% khi mỗi lần trả từ 5 tr (từ 01/7/2026; trước đó 2 tr). Khoản này được trừ lại khi quyết toán. NĐ 253/2026 Điều 50.</li>
-        <li><b>Không phải quyết toán</b> khi: số đã nộp lớn hơn số phải nộp và không đòi hoàn; hoặc thu nhập vãng lai ở nơi khác bình quân ≤ 15 tr/tháng đã bị trừ 10%. NĐ 253/2026 Điều 51.</li>
-        <li><b>Freelance / kinh doanh tự làm:</b> doanh thu ≤ 1 tỷ/năm không nộp thuế TNCN. Trên 1 tỷ: ước tính 2% phần vượt 1 tỷ (ngành dịch vụ). NĐ 68/2026, sửa bởi NĐ 141/2026.</li>
-        <li><b>Hạn tự quyết toán:</b> ngày cuối tháng 4 năm sau (lùi sang ngày làm việc kế tiếp nếu trùng nghỉ lễ). Nộp tại <a href="https://canhan.gdt.gov.vn/" target="_blank" rel="noopener">canhan.gdt.gov.vn</a> hoặc app eTax Mobile.</li>
-        <li>Số liệu là <b>ước tính</b> để theo dõi. Khi quyết toán, đối chiếu chứng từ khấu trừ của nơi chi trả.</li>
-      </ul>
-    </details>
+    <p class="hint center hidden" id="backup-hint"></p>
 
     <div class="links">
-      <a target="_blank" rel="noopener" href="https://canhan.gdt.gov.vn/"><span>🏛️</span>Thuế điện tử</a>
-      <a target="_blank" rel="noopener" href="https://amis.misa.vn/tool-tinh-thue-tncn/"><span>🧮</span>Tính thuế MISA</a>
-      <a target="_blank" rel="noopener" id="ql-sheet" class="hidden" href="#"><span>📊</span>Google Sheet</a>
+      <a href="#camnang" id="ql-guide"><span>📖</span>Cẩm nang thuế</a>
+      <a href="#camnang:cach-khai"><span>📱</span>Cách quyết toán</a>
     </div>
+  </section>
+
+  <!-- ============ CẨM NANG ============ -->
+  <section id="view-camnang" class="view hidden">
+    <a href="#" class="back">← Quay lại</a>
+    <h1 class="title">Cẩm nang thuế TNCN</h1>
+    <p class="muted lead" id="guide-lead"></p>
+    <div id="guide"></div>
+    <p class="hint center" id="guide-foot"></p>
   </section>
 
   <!-- ============ CÀI ĐẶT ============ -->
   <section id="view-caidat" class="view hidden">
     <a href="#" class="back">← Quay lại</a>
     <h1 class="title">Cài đặt</h1>
+
     <div class="card">
-      <form id="settings-form" class="form" autocomplete="off">
-        <label class="f">Số người phụ thuộc đã đăng ký<input name="dependents" type="number" min="0" max="20" step="1" inputmode="numeric" value="0"></label>
-        <label class="f">URL Web App (Apps Script)<input name="apiUrl" inputmode="url" placeholder="https://script.google.com/macros/s/…/exec"></label>
-        <label class="f">Mã truy cập<input name="token" type="password" autocomplete="off" placeholder="API_TOKEN trong Config.gs"></label>
-        <button type="submit" class="btn btn-primary btn-block">Lưu &amp; kết nối</button>
-        <button type="button" class="btn btn-block hidden" id="btn-sync">Đồng bộ lại</button>
-        <button type="button" class="btn btn-block btn-danger hidden" id="btn-disconnect">Ngắt kết nối trên máy này</button>
-      </form>
-      <p class="hint" id="conn-status"></p>
-      <p class="hint">URL và mã truy cập chỉ lưu trên thiết bị này. Dữ liệu thật nằm trong Google Sheet của bạn, không có trên GitHub.</p>
+      <h2 class="card-title">Người phụ thuộc năm <span id="dep-year"></span></h2>
+      <div class="stepper">
+        <button type="button" class="btn" id="dep-minus" aria-label="Bớt 1 người">−</button>
+        <output id="dep-count" aria-live="polite">0</output>
+        <button type="button" class="btn" id="dep-plus" aria-label="Thêm 1 người">+</button>
+      </div>
+      <p class="hint" id="dep-hint"></p>
+      <details class="more" id="dep-more">
+        <summary>Mới đăng ký giữa năm?</summary>
+        <label class="f">Số tháng được tính cho mỗi người (1–12)
+          <input id="dep-months" type="number" min="1" max="12" step="1" inputmode="numeric" value="12"></label>
+      </details>
     </div>
+
+    <div class="card">
+      <h2 class="card-title">Dữ liệu của bạn</h2>
+      <p class="hint">Mọi số liệu chỉ nằm trên máy này, không gửi đi đâu. Hãy sao lưu thỉnh thoảng để không mất khi đổi máy hoặc xoá dữ liệu trình duyệt.</p>
+      <p class="hint" id="backup-status"></p>
+      <div class="form">
+        <button type="button" class="btn btn-primary btn-block" id="btn-backup">Sao lưu ra file</button>
+        <button type="button" class="btn btn-block" id="btn-restore">Khôi phục từ file</button>
+        <button type="button" class="btn btn-block btn-danger" id="btn-wipe">Xoá toàn bộ dữ liệu trên máy này</button>
+      </div>
+      <input type="file" id="restore-file" accept=".json,application/json,text/plain" class="hidden" aria-hidden="true" tabindex="-1">
+    </div>
+
+    <p class="hint center">iPhone: mở bằng Safari → nút Chia sẻ → <b>Thêm vào MH chính</b> để dùng như ứng dụng.</p>
+    <p class="hint center" id="app-version"></p>
   </section>
 </main>
 
+<button type="button" class="fab" id="chat-fab" aria-label="Hỏi đáp về thuế">💬</button>
+
+<div id="chat" class="chat hidden" role="dialog" aria-modal="true" aria-labelledby="chat-title">
+  <div class="chat-head">
+    <div><b id="chat-title">Hỏi đáp thuế TNCN</b><small id="chat-sub"></small></div>
+    <button type="button" class="icon-btn" id="chat-close" aria-label="Đóng">✕</button>
+  </div>
+  <div class="chat-log" id="chat-log" aria-live="polite"></div>
+  <form class="chat-form" id="chat-form" autocomplete="off" novalidate>
+    <input name="q" enterkeyhint="send" maxlength="300" placeholder="VD: khi nào phải quyết toán?" aria-label="Câu hỏi của bạn">
+    <button type="submit" class="btn btn-primary">Gửi</button>
+  </form>
+</div>
+
 <div id="toast" class="toast hidden" role="status"></div>
-<script src="assets/tax.js?v=9"></script>
-<script src="assets/app.js?v=9"></script>
+<script src="assets/tax.js?v=10"></script>
+<script src="assets/kb.js?v=10"></script>
+<script src="assets/app.js?v=10"></script>
+<script src="assets/chat.js?v=10"></script>
 </body>
 </html>
