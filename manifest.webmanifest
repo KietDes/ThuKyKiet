@@ -1,9 +1,9 @@
 {
-  "name": "Thư Ký Kiệt",
-  "short_name": "Thư Ký",
-  "description": "Theo dõi thu nhập, thuế TNCN và ghi chú công việc",
+  "name": "Thuế TNCN · Thư Ký Kiệt",
+  "short_name": "Thuế TNCN",
+  "description": "Theo dõi thu nhập và ước tính thuế thu nhập cá nhân",
   "lang": "vi",
-  "start_url": "./#home",
+  "start_url": "./",
   "scope": "./",
   "display": "standalone",
   "background_color": "#F6F8FB",

@@ -1,24 +1,28 @@
-/* THƯ KÝ KIỆT – frontend (GitHub Pages). Backend: Google Apps Script (apps-script/Code.gs).
- * Không kết nối: chạy offline, lưu localStorage. Đã kết nối: Google Sheet là nguồn dữ liệu chính. */
+/* THƯ KÝ KIỆT – Thuế TNCN. Frontend (GitHub Pages). Backend: Google Apps Script (apps-script/Code.gs).
+ * Chưa kết nối: chạy trên máy, lưu localStorage. Đã kết nối: Google Sheet là nguồn dữ liệu chính. */
 (function () {
   'use strict';
 
-  const { calcTax, suggestWithheld, parseMoney } = window.TaxVN;
-  const CATS = { luong: 'Lương', vanglai: 'Vãng lai', kinhdoanh: 'Freelance', mienthue: 'Không chịu thuế' };
+  const { TAX, calcTax, suggestWithheld, settlement, parseMoney } = window.TaxVN;
+  const CATS = { luong: 'Lương', vanglai: 'Vãng lai', kinhdoanh: 'Freelance', mienthue: 'Không chịu thuế', giamtru: 'Giảm trừ' };
   const CAT_DEFAULT = { luong: 'Lương', vanglai: 'Thù lao vãng lai', kinhdoanh: 'Freelance', mienthue: 'Không chịu thuế' };
-  const TYPES = {
-    'cong-viec': '💼 Công việc', 'su-kien': '🎤 Sự kiện', 'ca-nhan': '🙂 Cá nhân', 'hoc-tap': '📚 Học tập',
-    'doi-tac': '🤝 Gặp đối tác', 'lich-hen': '📌 Lịch hẹn', 'tiec-tung': '🥂 Tiệc tùng',
+  const KINDS = { tuthien: 'Từ thiện', yte: 'Y tế', giaoduc: 'Học phí', huutri: 'Hưu trí tự nguyện' };
+  const KIND_HINT = {
+    tuthien: 'Đóng góp cho quỹ, tổ chức từ thiện được phép hoạt động, giữ chứng từ. Muốn được trừ phải <b>tự quyết toán</b>.',
+    yte: 'Khám chữa bệnh trong danh mục BHYT cho bạn và người phụ thuộc, tối đa <b>23 tr/năm</b>. Phải tự quyết toán.',
+    giaoduc: 'Học phí tại cơ sở giáo dục trong nước, tối đa <b>24 tr/năm</b>. Phải tự quyết toán.',
+    huutri: 'Hưu trí bổ sung, hưu trí tự nguyện, bảo hiểm nhân thọ: tối đa <b>3 tr/tháng</b> (36 tr/năm).',
   };
-  const LS = { conf: 'tk_conf', cache: 'tk_cache', local: 'tk_local' };
+  const LS = { conf: 'tk_conf', cache: 'tk_cache', local: 'tk_local', hide: 'tk_hide' };
   const API_TIMEOUT = 45000;
+  const MAX_AMOUNT = 1e12;
 
   /* ---------- State ---------- */
   const conf = load(LS.conf, { apiUrl: '', token: '' });
-  const emptyState = () => ({ incomes: [], tasks: [], settings: { dependents: 0 }, sheetUrl: '' });
-  let state = normalize(load(conf.apiUrl ? LS.cache : LS.local, null));
+  let state = normalize(load(conf.apiUrl && conf.token ? LS.cache : LS.local, null));
   let year = new Date().getFullYear();
   let busy = false;
+  let editId = null;
 
   const $ = (s, el) => (el || document).querySelector(s);
   const $$ = (s, el) => Array.from((el || document).querySelectorAll(s));
@@ -28,13 +32,12 @@
   function save(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) { /* bộ nhớ đầy / private mode */ } }
   function persist() { save(connected() ? LS.cache : LS.local, state); }
   function normalize(s) {
-    const d = emptyState();
+    const d = { incomes: [], settings: { dependents: 0 }, sheetUrl: '' };
     if (!s || typeof s !== 'object') return d;
     return {
-      incomes: Array.isArray(s.incomes) ? s.incomes : [],
-      tasks: Array.isArray(s.tasks) ? s.tasks : [],
+      incomes: Array.isArray(s.incomes) ? s.incomes.filter((r) => r && typeof r === 'object' && r.id) : [],
       settings: Object.assign(d.settings, s.settings || {}),
-      sheetUrl: s.sheetUrl || '',
+      sheetUrl: /^https:\/\/docs\.google\.com\//.test(s.sheetUrl || '') ? s.sheetUrl : '',
     };
   }
 
@@ -47,7 +50,7 @@
       res = await fetch(conf.apiUrl, {
         method: 'POST', // body text/plain → không có CORS preflight (Apps Script không hỗ trợ OPTIONS)
         body: JSON.stringify({ token: conf.token, action: action, data: data || {} }),
-        signal: ctrl.signal, redirect: 'follow',
+        signal: ctrl.signal, redirect: 'follow', credentials: 'omit', referrerPolicy: 'no-referrer',
       });
     } catch (e) {
       throw new Error(e.name === 'AbortError' ? 'Máy chủ phản hồi quá lâu' : 'Không gọi được máy chủ (kiểm tra URL Web App)');
@@ -67,14 +70,14 @@
     if (Math.abs(n) >= 1e6) return (n / 1e6).toLocaleString('vi-VN', { maximumFractionDigits: 1 }) + ' tr';
     return nf.format(n) + ' đ';
   };
+  const exact = (n) => (n >= 1e6 ? (n / 1e6).toLocaleString('vi-VN', { maximumFractionDigits: 3 }) + ' tr' : nf.format(n) + ' đ');
   const pad = (n) => String(n).padStart(2, '0');
   const isoDate = (d) => d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate());
-  const isoLocal = (d) => isoDate(d) + 'T' + pad(d.getHours()) + ':' + pad(d.getMinutes());
   const viDate = (s) => { const p = String(s).slice(0, 10).split('-'); return p[2] + '/' + p[1] + '/' + p[0]; };
-  const parseLocal = (s) => { const m = /^(\d{4})-(\d{2})-(\d{2})(?:T(\d{2}):(\d{2}))?/.exec(s || ''); return m ? new Date(+m[1], m[2] - 1, +m[3], +(m[4] || 0), +(m[5] || 0)) : new Date(NaN); };
   const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const uid = () => Math.random().toString(36).slice(2, 10) + Date.now().toString(36);
-  const pctText = (p) => (p >= 10 || p === 0 ? Math.floor(p) : p.toFixed(1)) + '%';
+  const pctText = (p) => (p >= 10 || p === 0 ? String(Math.floor(p)) : p.toFixed(1).replace('.', ',')) + '%';
+  const wageLike = (c) => c === 'luong' || c === 'vanglai';
 
   /* ---------- Toast ---------- */
   let toastTimer;
@@ -86,20 +89,19 @@
     toastTimer = setTimeout(() => t.classList.add('hidden'), isErr ? 6000 : 3200);
   }
 
-  /* ---------- Router ---------- */
+  /* ---------- Router: màn hình chính & cài đặt ---------- */
   function route() {
-    const v = (location.hash || '#home').slice(1);
-    const name = ['home', 'thue', 'congviec', 'caidat'].includes(v) ? v : 'home';
+    const name = location.hash === '#caidat' ? 'caidat' : 'thue';
+    const changed = $('#view-' + name).classList.contains('hidden');
     $$('.view').forEach((s) => s.classList.toggle('hidden', s.id !== 'view-' + name));
-    $$('[data-nav]').forEach((a) => a.classList.toggle('active', a.dataset.nav === name));
-    window.scrollTo(0, 0);
+    if (changed) window.scrollTo(0, 0);
   }
 
   function renderBanner(err) {
     const b = $('#conn-banner');
     const st = $('#conn-status');
     if (!connected()) {
-      b.innerHTML = 'Chưa kết nối Google – dữ liệu đang lưu tạm trên máy. <a href="#caidat">Kết nối</a>';
+      b.innerHTML = 'Chưa kết nối Google – dữ liệu đang lưu trên máy này. <a href="#caidat">Kết nối</a>';
       b.classList.remove('hidden');
       st.textContent = '○ Chưa kết nối';
     } else if (err) {
@@ -108,14 +110,13 @@
       st.textContent = '⚠ ' + err;
     } else {
       b.classList.add('hidden');
-      st.textContent = '● Đã kết nối Google';
+      st.textContent = '● Đã kết nối Google Sheet';
     }
     $('#btn-sync').classList.toggle('hidden', !connected());
-    const tb = $('#task-submit');
-    if (!tb.disabled) tb.textContent = taskBtnLabel(); // không đè chữ "Đang lưu…"
+    $('#btn-disconnect').classList.toggle('hidden', !connected());
   }
 
-  /* ---------- Thu nhập ---------- */
+  /* ---------- Tổng hợp ---------- */
   const rowsOfYear = (y) => state.incomes.filter((r) => String(r.date).slice(0, 4) === String(y));
   const deps = () => Number(state.settings.dependents) || 0;
 
@@ -127,7 +128,7 @@
       .map((y) => `<option value="${y}" ${y === year ? 'selected' : ''}>${y}</option>`).join('');
   }
 
-  function renderIncome() {
+  function renderSummary() {
     const s = calcTax(rowsOfYear(year), deps());
     const level = s.pct >= 100 ? 'danger' : s.pct >= 80 ? 'warn' : '';
     const color = s.pct >= 100 ? '#D92D20' : s.pct >= 80 ? '#F79009' : '#0A84FF';
@@ -138,104 +139,192 @@
     $('#m-headline').textContent = s.pct >= 100
       ? 'Đã vượt ' + short(s.net - s.deduction) + ' – đang phát sinh thuế'
       : 'Còn ' + short(s.remaining) + ' nữa là chạm mức chịu thuế';
-    $('#m-sub').textContent = 'Chịu thuế ' + short(s.net) + ' / mức ' + short(s.deduction) + ' năm ' + year + (deps() ? ' (' + deps() + ' người phụ thuộc)' : '');
+    $('#m-sub').textContent = 'Chịu thuế ' + short(s.net) + ' / mức ' + short(s.deduction) + ' năm ' + year +
+      (deps() ? ' (' + deps() + ' người phụ thuộc)' : '');
 
     $('#s-tax').textContent = short(s.estimatedTax);
     $('#s-withheld').textContent = short(s.withheld);
     $('#s-balance-label').textContent = s.balance >= 0 ? 'Phải nộp thêm' : 'Được hoàn';
     const bal = $('#s-balance');
     bal.textContent = short(Math.abs(s.balance));
-    bal.className = s.balance > 0 ? 'pos' : s.balance < 0 ? 'neg' : '';
-    const extra = [];
-    if (s.business) extra.push('Freelance ' + short(s.business) + ' / 1 tỷ (' + pctText(s.businessPct) + ')');
-    if (s.exempt) extra.push('Không chịu thuế ' + short(s.exempt));
-    $('#s-extra').textContent = extra.join(' · ');
+    bal.className = 'm' + (s.balance > 0 ? ' pos' : s.balance < 0 ? ' neg' : '');
 
-    const rows = rowsOfYear(year).slice().sort((a, b) => String(b.date).localeCompare(String(a.date)));
-    $('#income-count').textContent = rows.length ? '· ' + rows.length + ' khoản' : '';
-    $('#income-list').innerHTML = rows.length ? rows.map((r) => `
-      <li class="item">
-        <span class="dot c-${esc(r.category)}" title="${esc(CATS[r.category] || '')}"></span>
-        <div class="item-main">
-          <div class="item-title">${esc(r.content)}</div>
-          <div class="item-meta">${viDate(r.date)} · ${esc(CATS[r.category] || r.category)}${r.insurance ? ' · BH ' + short(r.insurance) : ''}</div>
-        </div>
-        <div class="item-amt">${short(r.amount)}${r.withheld ? `<small>thuế ${short(r.withheld)}</small>` : ''}</div>
-        <button class="icon-btn" data-del-income="${esc(r.id)}" aria-label="Xoá khoản ${esc(r.content)}">✕</button>
-      </li>`).join('') : `<li class="empty">Chưa có khoản nào trong năm ${year}.</li>`;
-    renderHome();
+    const st = settlement(s, year, year >= new Date().getFullYear());
+    const sl = $('#s-status');
+    sl.textContent = st.text;
+    sl.className = 'status-line ' + st.level;
+
+    const extra = [];
+    if (s.otherRaw) extra.push('Giảm trừ khác: ' + short(s.otherDeduction) + (s.otherRaw > s.otherDeduction ? ' (đã nhập ' + short(s.otherRaw) + ', vượt mức tối đa)' : ''));
+    if (s.business) extra.push('Freelance: ' + short(s.business) + ' / 1 tỷ (' + pctText(s.businessPct) + ')' + (s.businessTax ? ' · thuế ước tính ' + short(s.businessTax) : ' · chưa phải nộp thuế'));
+    if (s.exempt) extra.push('Không chịu thuế: ' + short(s.exempt));
+    $('#s-extra').innerHTML = extra.map((l) => '<li>' + esc(l) + '</li>').join('');
+
+    const rowsCalc = [
+      ['Lương + vãng lai', money(s.wage)],
+      ['− Bảo hiểm bắt buộc', money(s.insurance)],
+      ['− Giảm trừ gia cảnh (bản thân' + (s.deps ? ' + ' + s.deps + ' người phụ thuộc' : '') + ')', money(s.familyDeduction)],
+    ];
+    if (s.otherDeduction) rowsCalc.push(['− Giảm trừ khác', money(s.otherDeduction)]);
+    rowsCalc.push(['= Thu nhập tính thuế', money(s.taxable), 'total']);
+    rowsCalc.push(['Thuế theo biểu 5 bậc', money(s.estimatedTax)]);
+    rowsCalc.push(['− Đã bị khấu trừ', money(s.withheld)]);
+    rowsCalc.push(['= ' + (s.balance >= 0 ? 'Phải nộp thêm' : 'Được hoàn'), money(Math.abs(s.balance)), 'total']);
+    if (s.businessTax) rowsCalc.push(['Thuế freelance (2% phần doanh thu vượt 1 tỷ)', money(s.businessTax)]);
+    $('#s-calc').innerHTML = rowsCalc.map((r) => `<tr class="${r[2] || ''}"><td>${esc(r[0])}</td><td>${esc(r[1])}</td></tr>`).join('');
   }
 
-  function incomeSuggest() {
-    const f = $('#income-form');
+  function renderList() {
+    const rows = rowsOfYear(year).slice().sort((a, b) => String(b.date).localeCompare(String(a.date)));
+    $('#income-count').textContent = rows.length ? '· ' + rows.length + ' khoản' : '';
+    $('#list-hint').classList.toggle('hidden', !rows.length);
+    $('#btn-csv').classList.toggle('hidden', !rows.length);
+    $('#income-list').innerHTML = rows.length ? rows.map((r) => {
+      const isDed = r.category === 'giamtru';
+      const label = isDed ? 'Giảm trừ · ' + (KINDS[r.kind] || KINDS.tuthien) : (CATS[r.category] || r.category);
+      return `<li class="item${r.id === editId ? ' editing' : ''}" data-edit="${esc(r.id)}" tabindex="0" role="button" aria-label="Sửa ${esc(r.content)}">
+        <span class="dot c-${esc(r.category)}"></span>
+        <div class="item-main">
+          <div class="item-title">${esc(r.content)}</div>
+          <div class="item-meta">${viDate(r.date)} · ${esc(label)}${r.insurance ? ' · BH ' + exact(r.insurance) : ''}</div>
+        </div>
+        <div class="item-amt${isDed ? ' minus' : ''}">${isDed ? '−' : ''}${exact(r.amount)}${r.withheld ? `<small>trừ thuế ${exact(r.withheld)}</small>` : ''}</div>
+        <button type="button" class="icon-btn" data-del="${esc(r.id)}" aria-label="Xoá ${esc(r.content)}">✕</button>
+      </li>`;
+    }).join('') : `<li class="empty">Chưa có khoản nào trong năm ${year}.</li>`;
+  }
+
+  function renderAll() {
+    $('#settings-form').dependents.value = deps();
+    const sh = $('#ql-sheet');
+    sh.classList.toggle('hidden', !state.sheetUrl);
+    if (state.sheetUrl) sh.href = state.sheetUrl;
+    renderYears(); renderSummary(); renderList(); suggest();
+  }
+
+  /* ---------- Form nhập / sửa ---------- */
+  const form = () => $('#income-form');
+
+  function suggest() {
+    const f = form();
     const cat = f.category.value;
     const amount = parseMoney(f.amount.value) || 0;
     const ins = parseMoney(f.insurance.value) || 0;
-    $$('[data-show]', f).forEach((el) => el.classList.toggle('hidden', el.dataset.show !== cat));
+    $$('[data-show]', f).forEach((el) => el.classList.toggle('hidden', !el.dataset.show.split(' ').includes(cat)));
     const sg = suggestWithheld(cat, amount, ins, deps(), f.date.value);
     let hint = '';
     if (cat === 'vanglai') {
       hint = amount >= sg.threshold ? `Từ ${short(sg.threshold)}/lần nơi trả thường trừ 10% = <b>${money(sg.value)}</b>.`
-        : `Dưới ${short(sg.threshold)}/lần thường không bị trừ thuế.`;
+        : `Dưới ${short(sg.threshold)}/lần thường không bị trừ thuế, vẫn cộng vào thu nhập chịu thuế.`;
     } else if (cat === 'luong') {
-      hint = amount ? `Lương 1 tháng thường bị trừ khoảng <b>${money(sg.value)}</b> thuế.` : '';
+      hint = amount ? `Lương 1 tháng thường bị trừ khoảng <b>${money(sg.value)}</b> thuế.` : 'Nhập số tiền trước thuế (lương gộp).';
     } else if (cat === 'kinhdoanh') {
-      hint = 'Doanh thu ≤ 1 tỷ/năm: <b>không nộp thuế</b>.';
+      hint = 'Doanh thu tự làm ≤ 1 tỷ/năm: <b>không nộp thuế</b>. Vượt 1 tỷ: ước tính 2% phần vượt.';
+    } else if (cat === 'giamtru') {
+      hint = KIND_HINT[f.kind.value] || '';
     } else {
-      hint = 'Không tính vào mức chịu thuế.';
+      hint = 'Tiền người thân cho, lãi tiết kiệm, tiền chuyển giữa các tài khoản của bạn: không tính thuế.';
     }
-    if (!f.withheld.dataset.touched) f.withheld.value = sg.value ? nf.format(sg.value) : '';
+    if (!wageLike(cat)) f.withheld.value = '';
+    else if (!f.withheld.dataset.touched) f.withheld.value = sg.value ? nf.format(sg.value) : '';
     $('#income-hint').innerHTML = hint;
-    // dòng tóm tắt phần ẩn: người dùng thấy giá trị tự điền mà không cần mở
-    const exact = (n) => (n >= 1e6 ? (n / 1e6).toLocaleString('vi-VN', { maximumFractionDigits: 3 }) + ' tr' : nf.format(n) + ' đ');
+    // dòng tóm tắt phần thu gọn: thấy giá trị tự điền mà không cần mở
     const wh = parseMoney(f.withheld.value) || 0;
     const parts = [f.date.value === isoDate(new Date()) ? 'Hôm nay' : (f.date.value ? viDate(f.date.value) : 'Chọn ngày')];
-    parts.push('trừ thuế ' + (wh ? exact(wh) : '0'));
+    if (wageLike(cat)) parts.push('trừ thuế ' + (wh ? exact(wh) : '0'));
     if (cat === 'luong') parts.push('BH ' + (ins ? exact(ins) : '0'));
     $('#income-more-sum').textContent = parts.join(' · ');
+    $('#income-submit').textContent = editId ? 'Cập nhật' : 'Lưu';
+  }
+
+  function readForm(f) {
+    const cat = f.category.value;
+    const kind = cat === 'giamtru' ? f.kind.value : '';
+    return {
+      date: f.date.value,
+      content: f.content.value.trim() || (cat === 'giamtru' ? KINDS[kind] : CAT_DEFAULT[cat]),
+      category: cat, kind: kind,
+      amount: parseMoney(f.amount.value),
+      insurance: cat === 'luong' ? parseMoney(f.insurance.value) : 0,
+      withheld: wageLike(cat) ? parseMoney(f.withheld.value) : 0,
+    };
+  }
+
+  function validate(f, data) {
+    $$('input', f).forEach((i) => i.classList.remove('invalid'));
+    const bad = (name, msg) => {
+      const det = f[name].closest('details'); if (det) det.open = true;
+      f[name].classList.add('invalid'); f[name].focus(); toast(msg, true);
+      return false;
+    };
+    const y = Number(data.date.slice(0, 4));
+    if (!(data.amount > 0) || data.amount > MAX_AMOUNT) return bad('amount', 'Số tiền chưa đúng. VD: 12.500.000, 12.5tr hoặc 500k');
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(data.date) || y < 2020 || y > 2100) return bad('date', 'Chọn ngày nhận.');
+    if (isNaN(data.insurance) || data.insurance < 0) return bad('insurance', 'Số bảo hiểm chưa đúng.');
+    if (data.insurance > data.amount) return bad('insurance', 'Bảo hiểm không thể lớn hơn số tiền.');
+    if (isNaN(data.withheld) || data.withheld < 0) return bad('withheld', 'Số thuế đã trừ chưa đúng.');
+    if (data.withheld > data.amount) return bad('withheld', 'Thuế đã trừ không thể lớn hơn số tiền.');
+    return true;
+  }
+
+  function resetForm(keepDate) {
+    const f = form();
+    ['content', 'amount', 'insurance', 'withheld'].forEach((n) => { f[n].value = ''; });
+    delete f.withheld.dataset.touched;
+    $$('input', f).forEach((i) => i.classList.remove('invalid'));
+    if (!keepDate) f.date.value = isoDate(new Date());
+    editId = null;
+    $('#edit-bar').classList.add('hidden');
+    $('#income-more').open = false;
+    suggest();
   }
 
   async function submitIncome(e) {
     e.preventDefault();
     if (busy) return;
     const f = e.target;
-    const data = {
-      date: f.date.value, content: f.content.value.trim() || CAT_DEFAULT[f.category.value], category: f.category.value,
-      amount: parseMoney(f.amount.value),
-      insurance: f.category.value === 'luong' ? parseMoney(f.insurance.value) : 0,
-      withheld: parseMoney(f.withheld.value),
-    };
-    $$('input', f).forEach((i) => i.classList.remove('invalid'));
-    const bad = (name, msg) => {
-      const det = f[name].closest('details'); if (det) det.open = true;
-      f[name].classList.add('invalid'); f[name].focus(); toast(msg, true);
-    };
-    if (!(data.amount > 0)) return bad('amount', 'Số tiền chưa đúng. VD: 12.500.000 hoặc 12.5tr');
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(data.date)) return bad('date', 'Chọn ngày nhận.');
-    if (isNaN(data.insurance) || data.insurance < 0) return bad('insurance', 'Số bảo hiểm chưa đúng.');
-    if (isNaN(data.withheld) || data.withheld < 0) return bad('withheld', 'Số thuế đã trừ chưa đúng.');
-    if (data.withheld > data.amount) return bad('withheld', 'Thuế đã trừ không thể lớn hơn số tiền.');
+    const data = readForm(f);
+    if (!validate(f, data)) return;
 
-    const btn = $('button[type=submit]', f);
+    const btn = $('#income-submit');
+    const wasEdit = editId;
     busy = true; btn.disabled = true; btn.textContent = 'Đang lưu…';
     try {
-      let msg = 'Đã lưu ' + short(data.amount);
+      let rec, alertSent = false;
       if (connected()) {
-        const out = await api('addIncome', data);
-        state.incomes.push(out.income);
-        if (out.alertSent) msg += ' · 📧 đã gửi mail cảnh báo';
+        const out = await api(wasEdit ? 'updateIncome' : 'addIncome', wasEdit ? Object.assign({ id: wasEdit }, data) : data);
+        rec = out.income; alertSent = out.alertSent;
       } else {
-        state.incomes.push(Object.assign({ id: uid() }, data));
+        rec = Object.assign({ id: wasEdit || uid() }, data);
       }
+      if (wasEdit) state.incomes = state.incomes.map((x) => (x.id === wasEdit ? rec : x));
+      else state.incomes.push(rec);
       persist();
       year = Number(data.date.slice(0, 4));
-      ['content', 'amount', 'insurance', 'withheld'].forEach((n) => { f[n].value = ''; });
-      delete f.withheld.dataset.touched;
-      $('#income-more').open = false;
-      renderYears(); renderIncome(); incomeSuggest();
-      toast(msg);
+      resetForm(!wasEdit);
+      renderYears(); renderSummary(); renderList();
+      toast((wasEdit ? 'Đã cập nhật' : 'Đã lưu ' + short(data.amount)) + (alertSent ? ' · 📧 đã gửi mail cảnh báo' : ''));
     } catch (err) { toast('Chưa lưu được: ' + err.message, true); }
-    finally { busy = false; btn.disabled = false; btn.textContent = 'Lưu'; }
+    finally { busy = false; btn.disabled = false; suggest(); }
+  }
+
+  function startEdit(id) {
+    const r = state.incomes.find((x) => x.id === id);
+    if (!r || busy) return;
+    const f = form();
+    editId = id;
+    f.amount.value = nf.format(r.amount);
+    (f.querySelector(`input[name=category][value="${r.category}"]`) || f.querySelector('input[name=category]')).checked = true;
+    if (r.category === 'giamtru') (f.querySelector(`input[name=kind][value="${r.kind}"]`) || f.querySelector('input[name=kind]')).checked = true;
+    f.content.value = r.content || '';
+    f.date.value = String(r.date).slice(0, 10);
+    f.withheld.value = r.withheld ? nf.format(r.withheld) : '';
+    f.withheld.dataset.touched = '1';
+    f.insurance.value = r.insurance ? nf.format(r.insurance) : '';
+    $('#edit-bar').classList.remove('hidden');
+    $('#income-more').open = true;
+    suggest(); renderList();
+    $('#form-card').scrollIntoView({ behavior: 'smooth', block: 'start' });
   }
 
   async function deleteIncome(id, btn) {
@@ -245,148 +334,33 @@
     try {
       if (connected()) await api('deleteIncome', { id });
       state.incomes = state.incomes.filter((x) => x.id !== id);
-      persist(); renderYears(); renderIncome(); toast('Đã xoá');
+      if (editId === id) resetForm();
+      persist(); renderYears(); renderSummary(); renderList(); toast('Đã xoá');
     } catch (err) { toast('Chưa xoá được: ' + err.message, true); btn.disabled = false; }
     finally { busy = false; }
   }
 
-  /* ---------- Công việc ---------- */
-  function taskItem(t) {
-    const d = parseLocal(t.start);
-    const wd = d.toLocaleDateString('vi-VN', { weekday: 'short' });
-    const time = t.allDay ? 'Cả ngày' : String(t.start).slice(11, 16) + '–' + String(t.end).slice(11, 16);
-    let flag = '';
-    if (connected() && !t.calendar) flag = '<span class="flag warn">Chưa lên Calendar</span>';
-    else if (t.reminderSent === 'true') flag = '<span class="flag ok">✓ đã nhắc</span>';
-    return `<li class="item">
-      <div class="date-box"><small>${esc(wd)}</small><b>${pad(d.getDate())}</b><small>th${d.getMonth() + 1}</small></div>
-      <div class="item-main">
-        <div class="item-title">${esc(t.title)}</div>
-        <div class="item-meta">${TYPES[t.type] || ''} · ${time}${t.location ? ' · ' + esc(t.location) : ''}</div>
-        ${flag ? '<div class="flags">' + flag + '</div>' : ''}
-      </div>
-      <button class="icon-btn" data-del-task="${esc(t.id)}" aria-label="Xoá ${esc(t.title)}">✕</button>
-    </li>`;
-  }
-
-  function splitTasks() {
-    const now = Date.now();
-    const sorted = state.tasks.slice().sort((a, b) => String(a.start).localeCompare(String(b.start)));
-    return {
-      up: sorted.filter((t) => parseLocal(t.end).getTime() >= now),
-      past: sorted.filter((t) => parseLocal(t.end).getTime() < now).reverse().slice(0, 30),
+  /* ---------- Xuất CSV (mở được bằng Excel / Google Sheet) ---------- */
+  function exportCsv() {
+    const rows = rowsOfYear(year).slice().sort((a, b) => String(a.date).localeCompare(String(b.date)));
+    const cell = (v) => {
+      let s = String(v == null ? '' : v);
+      if (/^[=+\-@]/.test(s)) s = "'" + s; // chặn công thức khi mở bằng Excel
+      return '"' + s.replace(/"/g, '""') + '"';
     };
-  }
-
-  function renderTasks() {
-    const { up, past } = splitTasks();
-    $('#task-upcoming').innerHTML = up.length ? up.map(taskItem).join('') : '<li class="empty">Không có lịch sắp tới.</li>';
-    $('#task-past').innerHTML = past.length ? past.map(taskItem).join('') : '<li class="empty">Trống.</li>';
-    renderHome();
-  }
-
-  function renderHome() {
-    const s = calcTax(rowsOfYear(new Date().getFullYear()), deps());
-    $('#home-bar').style.width = Math.min(100, s.pct) + '%';
-    $('#home-pct').textContent = pctText(s.pct);
-    $('#home-remain').textContent = s.count === 0 ? 'Chưa có khoản thu nhập nào năm nay'
-      : s.pct >= 100 ? 'Đã vượt mức giảm trừ ' + short(s.net - s.deduction)
-      : 'Còn ' + short(s.remaining) + ' nữa là chạm mức chịu thuế';
-    const next = splitTasks().up[0];
-    $('#home-next').innerHTML = next
-      ? `<b>${esc(next.title)}</b><small>${viDate(next.start)}${next.allDay ? ' · cả ngày' : ' · ' + String(next.start).slice(11, 16)}${next.location ? ' · ' + esc(next.location) : ''}</small>`
-      : 'Chưa có lịch sắp tới';
-  }
-
-  const taskBtnLabel = () => (connected() ? 'Lưu vào Calendar' : 'Lưu công việc');
-
-  function nextHour() {
-    const d = new Date();
-    return pad(Math.min(23, d.getHours() + 1)) + ':00';
-  }
-
-  function setTaskDay(offset) {
-    const d = new Date();
-    d.setDate(d.getDate() + offset);
-    $('#task-form').date.value = isoDate(d);
-    markQuickDay();
-  }
-
-  function markQuickDay() {
-    const v = $('#task-form').date.value;
-    $$('.quick [data-day]').forEach((b) => {
-      const d = new Date(); d.setDate(d.getDate() + Number(b.dataset.day));
-      b.classList.toggle('on', isoDate(d) === v);
-    });
-  }
-
-  async function submitTask(e) {
-    e.preventDefault();
-    if (busy) return;
-    const f = e.target;
-    const allDay = f.allDay.checked;
-    const data = {
-      title: f.title.value.trim(), type: f.type.value, date: f.date.value, time: f.time.value,
-      duration: Number(f.duration.value), allDay, location: f.location.value.trim(), note: f.note.value.trim(),
-    };
-    $$('input', f).forEach((i) => i.classList.remove('invalid'));
-    const bad = (name, msg) => {
-      const det = f[name].closest('details'); if (det) det.open = true;
-      f[name].classList.add('invalid'); f[name].focus(); toast(msg, true);
-    };
-    if (!data.title) return bad('title', 'Nhập tên công việc.');
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(data.date)) return bad('date', 'Chọn ngày.');
-    if (!allDay && !/^\d{1,2}:\d{2}$/.test(data.time)) return bad('time', 'Chọn giờ bắt đầu.');
-
-    const btn = $('#task-submit');
-    busy = true; btn.disabled = true; btn.textContent = 'Đang lưu…';
-    try {
-      let task, msg = 'Đã lưu trên máy', err = '';
-      if (connected()) {
-        const out = await api('addTask', data);
-        task = out.task;
-        if (out.result.calendar) msg = '✓ Đã lưu vào Calendar · nhắc trước 2 tiếng';
-        else err = 'Đã lưu, nhưng chưa lên được Calendar. ' + (out.result.errors || []).join(' ');
-      } else {
-        const start = parseLocal(data.date + 'T' + (allDay ? '00:00' : data.time));
-        const end = new Date(start);
-        if (allDay) end.setDate(end.getDate() + 1); else end.setMinutes(end.getMinutes() + data.duration);
-        task = { id: uid(), title: data.title, type: data.type, allDay, start: isoLocal(start), end: isoLocal(end),
-          location: data.location, note: data.note, reminderSent: 'false', calendar: false };
-      }
-      state.tasks.push(task);
-      persist(); renderTasks();
-      ['title', 'location', 'note'].forEach((n) => { f[n].value = ''; });
-      f.querySelector('details').open = false;
-      if (err) toast(err, true); else toast(msg);
-    } catch (e2) { toast('Chưa lưu được: ' + e2.message, true); }
-    finally { busy = false; btn.disabled = false; btn.textContent = taskBtnLabel(); }
-  }
-
-  async function deleteTask(id, btn) {
-    const t = state.tasks.find((x) => x.id === id);
-    if (!t || busy || !confirm(`Xoá "${t.title}"?${connected() ? ' (xoá cả trên Calendar)' : ''}`)) return;
-    busy = true; btn.disabled = true;
-    try {
-      if (connected()) await api('deleteTask', { id });
-      state.tasks = state.tasks.filter((x) => x.id !== id);
-      persist(); renderTasks(); toast('Đã xoá');
-    } catch (err) { toast('Chưa xoá được: ' + err.message, true); btn.disabled = false; }
-    finally { busy = false; }
+    const head = ['Ngày', 'Nội dung', 'Loại', 'Số tiền', 'Bảo hiểm', 'Thuế đã trừ'];
+    const lines = [head].concat(rows.map((r) => [viDate(r.date), r.content,
+      r.category === 'giamtru' ? 'Giảm trừ - ' + (KINDS[r.kind] || '') : CATS[r.category], r.amount, r.insurance || 0, r.withheld || 0]));
+    const csv = '\uFEFF' + lines.map((l) => l.map(cell).join(',')).join('\r\n');
+    const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
+    const a = document.createElement('a');
+    a.href = url; a.download = 'thue-tncn-' + year + '.csv';
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 2000);
+    return csv;
   }
 
   /* ---------- Cài đặt & đồng bộ ---------- */
-  function applyLinks() {
-    const sh = $('#ql-sheet');
-    if (state.sheetUrl) { sh.href = state.sheetUrl; sh.target = '_blank'; }
-    else { sh.href = '#caidat'; sh.removeAttribute('target'); }
-  }
-
-  function renderAll() {
-    $('#settings-form').dependents.value = deps();
-    renderYears(); renderIncome(); renderTasks(); applyLinks(); incomeSuggest();
-  }
-
   async function sync(showToast) {
     if (!connected()) { renderBanner(); return; }
     try {
@@ -401,19 +375,16 @@
 
   async function migrateLocal() {
     const local = normalize(load(LS.local, null));
-    const now = Date.now();
-    const futureTasks = local.tasks.filter((t) => parseLocal(t.end).getTime() >= now);
-    if (!local.incomes.length && !futureTasks.length) return;
-    if (!confirm(`Đưa ${local.incomes.length} khoản thu nhập và ${futureTasks.length} công việc đang lưu trên máy lên Google?`)) return;
+    if (!local.incomes.length) return;
+    if (!confirm(`Đưa ${local.incomes.length} khoản đang lưu trên máy lên Google Sheet?`)) return;
     let done = 0;
-    for (const r of local.incomes) { await api('addIncome', r); done++; }
-    for (const t of futureTasks) {
-      await api('addTask', { title: t.title, type: t.type, date: t.start.slice(0, 10), time: t.start.slice(11, 16),
-        duration: Math.round((parseLocal(t.end) - parseLocal(t.start)) / 60000), allDay: t.allDay, location: t.location, note: t.note });
+    for (const r of local.incomes) {
+      await api('addIncome', { date: r.date, content: r.content, category: r.category, kind: r.kind || '',
+        amount: r.amount, insurance: r.insurance || 0, withheld: r.withheld || 0 });
       done++;
     }
     localStorage.removeItem(LS.local);
-    toast('Đã chuyển ' + done + ' mục lên Google');
+    toast('Đã chuyển ' + done + ' khoản lên Google Sheet');
   }
 
   async function submitSettings(e) {
@@ -423,23 +394,25 @@
     const btn = $('button[type=submit]', f);
     const wasConnected = connected();
     const url = f.apiUrl.value.trim();
-    if (url && !/^https:\/\/script\.google(usercontent)?\.com\//.test(url)) { f.apiUrl.classList.add('invalid'); return toast('URL phải bắt đầu bằng https://script.google.com/', true); }
+    if (url && !/^https:\/\/script\.google(usercontent)?\.com\/[\w\-./?=&]+$/.test(url)) {
+      f.apiUrl.classList.add('invalid');
+      return toast('URL phải là link Web App bắt đầu bằng https://script.google.com/', true);
+    }
     f.apiUrl.classList.remove('invalid');
     conf.apiUrl = url; conf.token = f.token.value.trim();
     save(LS.conf, conf);
-    const nDeps = Math.max(0, Math.floor(Number(f.dependents.value) || 0));
+    const nDeps = Math.min(20, Math.max(0, Math.floor(Number(f.dependents.value) || 0)));
     busy = true; btn.disabled = true; btn.textContent = 'Đang kết nối…';
     try {
       if (connected()) {
         await api('saveSettings', { dependents: nDeps });
         if (!wasConnected) { try { await migrateLocal(); } catch (err) { toast('Lỗi chuyển dữ liệu: ' + err.message, true); } }
-        state = normalize(load(LS.cache, null));
         await sync(true);
       } else {
         state = normalize(load(LS.local, null));
         state.settings.dependents = nDeps;
         persist(); renderAll(); renderBanner();
-        toast('Đã lưu (chế độ offline)');
+        toast('Đã lưu trên máy này');
       }
     } catch (err) {
       renderBanner(err.message);
@@ -447,55 +420,82 @@
     } finally { busy = false; btn.disabled = false; btn.textContent = 'Lưu & kết nối'; }
   }
 
+  function disconnect() {
+    if (!confirm('Ngắt kết nối trên máy này? Dữ liệu trên Google Sheet vẫn giữ nguyên.')) return;
+    conf.apiUrl = ''; conf.token = '';
+    localStorage.removeItem(LS.conf);
+    localStorage.removeItem(LS.cache);
+    const sf = $('#settings-form');
+    sf.apiUrl.value = ''; sf.token.value = '';
+    state = normalize(load(LS.local, null));
+    resetForm(); renderAll(); renderBanner();
+    toast('Đã ngắt kết nối, xoá bản lưu tạm trên máy');
+  }
+
+  function setHidden(on) {
+    document.body.classList.toggle('hide-money', on);
+    const b = $('#btn-eye');
+    b.setAttribute('aria-pressed', String(on));
+    b.setAttribute('aria-label', on ? 'Hiện số tiền' : 'Ẩn số tiền');
+    save(LS.hide, on);
+  }
+
   /* ---------- Init ---------- */
   function init() {
-    const today = new Date();
-    $('#today').textContent = today.toLocaleDateString('vi-VN', { weekday: 'long', day: 'numeric', month: 'numeric', year: 'numeric' });
-    $('#income-form').date.value = isoDate(today);
-    $('#task-form').date.value = isoDate(today);
+    ['tk_dest'].forEach((k) => localStorage.removeItem(k)); // dọn khoá của bản cũ
+    if (connected()) { // bỏ dữ liệu công việc trong cache bản cũ
+      const c = load(LS.cache, null);
+      if (c && c.tasks) { delete c.tasks; save(LS.cache, c); }
+    }
+    const f = form();
+    f.date.value = isoDate(new Date());
     const sf = $('#settings-form');
     sf.apiUrl.value = conf.apiUrl; sf.token.value = conf.token;
 
     window.addEventListener('hashchange', route);
-    $('#year-select').addEventListener('change', (e) => { year = Number(e.target.value); renderIncome(); });
+    $('#year-select').addEventListener('change', (e) => { year = Number(e.target.value); renderSummary(); renderList(); });
+    $('#btn-eye').addEventListener('click', () => setHidden(!document.body.classList.contains('hide-money')));
 
-    const inf = $('#income-form');
-    inf.addEventListener('submit', submitIncome);
-    inf.addEventListener('input', (e) => {
+    f.addEventListener('submit', submitIncome);
+    f.addEventListener('input', (e) => {
       e.target.classList.remove('invalid');
-      if (e.target.name === 'withheld') e.target.dataset.touched = e.target.value ? '1' : '';
-      if (e.target.name === 'withheld' && !e.target.value) delete e.target.dataset.touched;
-      incomeSuggest();
+      if (e.target.name === 'withheld') { if (e.target.value) e.target.dataset.touched = '1'; else delete e.target.dataset.touched; }
+      suggest();
     });
-    inf.addEventListener('change', (e) => { if (e.target.name === 'category') { delete inf.withheld.dataset.touched; incomeSuggest(); } });
-    $$('input[inputmode=decimal]', inf).forEach((el) => el.addEventListener('blur', () => {
+    f.addEventListener('change', (e) => {
+      if (e.target.name === 'category') delete f.withheld.dataset.touched;
+      suggest();
+    });
+    $$('input[inputmode=decimal]', f).forEach((el) => el.addEventListener('blur', () => {
       const v = parseMoney(el.value);
       if (v > 0) el.value = nf.format(v);
     }));
-    $('#income-list').addEventListener('click', (e) => { const b = e.target.closest('[data-del-income]'); if (b) deleteIncome(b.dataset.delIncome, b); });
+    $('#btn-cancel-edit').addEventListener('click', () => { resetForm(); renderList(); });
 
-    const tf = $('#task-form');
-    tf.time.value = nextHour();
-    tf.addEventListener('submit', submitTask);
-    tf.addEventListener('input', (e) => e.target.classList && e.target.classList.remove('invalid'));
-    tf.date.addEventListener('change', markQuickDay);
-    $$('.quick [data-day]').forEach((b) => b.addEventListener('click', () => setTaskDay(Number(b.dataset.day))));
-    tf.allDay.addEventListener('change', () => $$('[data-time]', tf).forEach((el) => el.classList.toggle('hidden', tf.allDay.checked)));
-    $('#view-congviec').addEventListener('click', (e) => {
-      const del = e.target.closest('[data-del-task]');
-      if (del) deleteTask(del.dataset.delTask, del);
+    const list = $('#income-list');
+    list.addEventListener('click', (e) => {
+      const del = e.target.closest('[data-del]');
+      if (del) return deleteIncome(del.dataset.del, del);
+      const it = e.target.closest('[data-edit]');
+      if (it) startEdit(it.dataset.edit);
     });
+    list.addEventListener('keydown', (e) => {
+      const it = e.target.closest('[data-edit]');
+      if (it && e.target === it && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); startEdit(it.dataset.edit); }
+    });
+    $('#btn-csv').addEventListener('click', exportCsv);
 
     sf.addEventListener('submit', submitSettings);
     $('#btn-sync').addEventListener('click', () => sync(true));
+    $('#btn-disconnect').addEventListener('click', disconnect);
     window.addEventListener('online', () => sync(false));
-    document.addEventListener('visibilitychange', () => { if (!document.hidden) { renderTasks(); sync(false); } });
+    document.addEventListener('visibilitychange', () => { if (!document.hidden && !editId) sync(false); });
 
-    localStorage.removeItem('tk_dest'); // bỏ lựa chọn Calendar/Keep của bản cũ
-    markQuickDay(); route(); renderAll(); renderBanner();
+    setHidden(load(LS.hide, false) === true);
+    route(); renderAll(); renderBanner();
     sync(false);
-    setInterval(renderTasks, 60000);
   }
 
+  window.__app = { exportCsv: exportCsv, TAX: TAX }; // cho bộ test
   init();
 })();

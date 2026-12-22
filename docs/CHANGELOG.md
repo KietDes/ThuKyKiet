@@ -1,5 +1,25 @@
 # Nhật ký thay đổi
 
+## v2.0 – 22/12/2026: chỉ tập trung thuế TNCN
+- **Bỏ hẳn phần công việc**: không còn ghi chú việc, Google Calendar, mail nhắc 2 tiếng, trigger 10 phút, tab `CongViec`. Apps Script chỉ còn 1 trigger (lưu trữ cuối năm).
+- **Một màn hình duy nhất**: vòng % mức giảm trừ → form nhập → 3 ô số liệu → tình trạng quyết toán → lịch sử. Cài đặt mở bằng nút ⚙. Bỏ trang chủ và thanh điều hướng.
+- **Chính xác hơn** (đối chiếu NĐ 253/2026 Điều 46–51):
+  - Thêm **khoản giảm trừ**: từ thiện (theo chứng từ), y tế ≤ 23 tr/năm, học phí ≤ 24 tr/năm, hưu trí tự nguyện / bảo hiểm nhân thọ ≤ 3 tr/tháng. Nhập vượt mức thì chỉ tính tới mức tối đa và báo rõ.
+  - Freelance doanh thu trên 1 tỷ: ước tính thuế 2% phần vượt 1 tỷ.
+  - "Thuế đã bị trừ" chỉ tính cho lương và vãng lai (trước đây khoản freelance có ghi thuế vẫn bị cộng vào).
+  - Dòng **tình trạng quyết toán**: phải nộp thêm / được hoàn / chưa phát sinh, hạn cuối tháng 4 năm sau, nhắc trường hợp vãng lai ≤ 15 tr/tháng không phải quyết toán. Năm đang chạy ghi rõ "Tạm tính tới nay".
+  - Bảng **"Xem cách tính"** từng bước: thu nhập − bảo hiểm − giảm trừ gia cảnh − giảm trừ khác = thu nhập tính thuế → thuế → trừ số đã khấu trừ.
+  - Lịch sử hiện số tiền chính xác (3,15 tr thay vì làm tròn 3,2 tr).
+- **Thuận tiện hơn**: chạm vào 1 khoản để **sửa** (API mới `updateIncome`); **Tải CSV** theo năm (mở được bằng Excel); nút 👁 **ẩn số tiền** khi đưa điện thoại cho người khác xem.
+- **An toàn hơn**:
+  - Trang có CSP: chỉ chạy script của chính trang, chỉ gọi tới Google Apps Script; không gửi địa chỉ trang sang web khác (no-referrer).
+  - Backend so sánh mã truy cập kiểu không lộ thời gian; chặn hành động lạ (kể cả tên thuộc tính có sẵn như `constructor`).
+  - Chặn chèn công thức vào Google Sheet và vào file CSV (nội dung bắt đầu bằng `= + - @`).
+  - Giới hạn số tiền (≤ 1.000 tỷ), độ dài chữ (200 ký tự), năm (2020–2100), người phụ thuộc (0–20).
+  - Nút "Ngắt kết nối trên máy này": xoá URL, mã truy cập và bản lưu tạm.
+- Tab `ThuNhap` thêm cột `kind` (loại giảm trừ) ở cuối; `TongKet` thêm `otherDeduction`, `businessTax`. Sheet mới tên "THƯ KÝ KIỆT – Thuế TNCN".
+- Bộ test: 182 test, 0 lỗi. Trang test luôn nạp file mới nhất (không dùng bản trình duyệt lưu sẵn).
+
 ## v1.1 – 19/12/2026
 - **Bỏ Google Keep** (và Google Tasks "DAILY TASK"): công việc chỉ lên Google Calendar. Bỏ ô chọn nơi gắn, nút "Chép & mở Keep", liên kết Keep. Apps Script không còn cần Advanced Service Tasks.
 - **Tối ưu thao tác**:

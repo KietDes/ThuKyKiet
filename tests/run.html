@@ -21,7 +21,6 @@
 <iframe id="app" title="App under test"></iframe>
 
 <script src="mocks.js"></script>
-<script src="../assets/tax.js"></script>
 <script>
 /* ---------- mini test runner ---------- */
 const T = { pass: 0, fail: 0, failures: [] };
@@ -46,6 +45,12 @@ async function loadGs(paths) {
     document.head.appendChild(s);
   }
 }
+/* luôn dùng bản mới nhất của file (không lấy bản trình duyệt đã lưu) */
+async function freshAssets() {
+  const html = await (await fetch('../index.html', { cache: 'no-store' })).text();
+  const urls = Array.from(html.matchAll(/(?:src|href)="(assets\/[^"]+)"/g)).map((m) => '../' + m[1]);
+  await Promise.all(urls.map((u) => fetch(u, { cache: 'reload' })));
+}
 const call = (action, data, token) => JSON.parse(doPost({ postData: { contents: JSON.stringify({ token: token || CONFIG.API_TOKEN, action, data }) } }).getContent());
 </script>
 <script src="backend.test.js"></script>
@@ -53,7 +58,8 @@ const call = (action, data, token) => JSON.parse(doPost({ postData: { contents: 
 <script>
 (async function main() {
   try {
-    await loadGs(['../apps-script/Config.example.gs', '../apps-script/Code.gs']);
+    await freshAssets();
+    await loadGs(['../assets/tax.js', '../apps-script/Config.example.gs', '../apps-script/Code.gs']);
     await runBackendTests();
     await runE2ETests();
   } catch (e) { T.fail++; T.failures.push('CRASH: ' + e.message); line(false, 'Crash: ' + e.message, e.stack); }

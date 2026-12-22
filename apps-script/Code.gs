@@ -1,23 +1,21 @@
 /**
- * THƯ KÝ KIỆT – Backend Google Apps Script
+ * THƯ KÝ KIỆT – Backend Google Apps Script (chỉ thuế TNCN)
  * ------------------------------------------------------------------
- * - Lưu dữ liệu vào Google Sheet (thu nhập, công việc, cài đặt)
- * - Tính thuế TNCN theo luật mới (áp dụng kỳ tính thuế 2026)
+ * - Lưu thu nhập & khoản giảm trừ vào Google Sheet
+ * - Tính thuế TNCN theo luật mới (kỳ tính thuế 2026)
  * - Gửi mail cảnh báo khi thu nhập tiến gần mức chịu thuế
- * - Đẩy lịch lên Google Calendar
- * - Gửi mail nhắc trước giờ diễn ra công việc 2 tiếng
- * - Đầu năm mới: tự chuyển dữ liệu năm cũ sang tab lưu trữ ThuNhap_<năm>
+ * - Đầu năm mới: tự chuyển dữ liệu năm cũ sang tab lưu trữ ThuNhap_<năm> + mail tổng kết
  *
- * Triển khai: chạy hàm setup() 1 lần, sau đó Deploy > New deployment > Web app.
+ * Triển khai: chạy hàm setup() 1 lần, sau đó Triển khai > Triển khai mới > Ứng dụng web.
  * Xem README.md để biết các bước chi tiết.
  */
 
 const TZ = 'Asia/Ho_Chi_Minh';
 
 /* ===================== QUY ĐỊNH THUẾ ===================== */
-// Căn cứ: Luật Thuế TNCN số 109/2025/QH15; Nghị quyết 110/2025/UBTVQH15 (giảm trừ gia cảnh,
-// áp dụng từ kỳ tính thuế 2026); Nghị định 68/2026 sửa đổi bởi NĐ 141/2026 (ngưỡng doanh thu
-// cá nhân kinh doanh 1 tỷ/năm); NĐ 253/2026 (khấu trừ 10% thu nhập vãng lai từ 5 triệu/lần, từ 01/7/2026).
+// PHẢI giữ giống assets/tax.js (tests/run.html tự so sánh 2 bên).
+// Căn cứ: Luật Thuế TNCN 109/2025/QH15; NQ 110/2025/UBTVQH15 (giảm trừ gia cảnh từ kỳ tính thuế 2026);
+// NĐ 253/2026/NĐ-CP (Điều 46, 49, 50, 51); NĐ 68/2026 sửa đổi bởi NĐ 141/2026 (ngưỡng doanh thu 1 tỷ/năm).
 const TAX = {
   personal: 15500000 * 12,      // 186.000.000 đ/năm
   dependent: 6200000 * 12,      //  74.400.000 đ/năm mỗi người phụ thuộc
@@ -30,45 +28,40 @@ const TAX = {
     [Infinity, 0.35],           // trên 100 tr/tháng
   ],
   businessThreshold: 1000000000, // doanh thu kinh doanh ≤ 1 tỷ/năm: không nộp thuế
+  businessRate: 0.02,            // phần vượt 1 tỷ × 2% (dịch vụ)
+  deductionCaps: { tuthien: Infinity, yte: 23000000, giaoduc: 24000000, huutri: 36000000 },
   milestones: [50, 70, 80, 90, 100],
 };
 
-const INCOME_SHORT = { luong: 'Lương', vanglai: 'Thù lao vãng lai', kinhdoanh: 'Freelance', mienthue: 'Không chịu thuế' };
-
 const INCOME_CATS = {
-  luong:     'Lương / thù lao có HĐLĐ (công ty)',
-  vanglai:   'Thù lao vãng lai từ tổ chức (không HĐ / HĐ < 3 tháng)',
+  luong:     'Lương / thù lao có HĐLĐ từ 3 tháng (công ty)',
+  vanglai:   'Thù lao vãng lai (không HĐ / HĐ dưới 3 tháng)',
   kinhdoanh: 'Doanh thu kinh doanh / freelance tự làm',
   mienthue:  'Không chịu thuế (quà người thân, lãi tiết kiệm, hoàn tiền...)',
+  giamtru:   'Khoản được giảm trừ (từ thiện, y tế, học phí, hưu trí tự nguyện)',
 };
+const INCOME_SHORT = { luong: 'Lương', vanglai: 'Thù lao vãng lai', kinhdoanh: 'Freelance', mienthue: 'Không chịu thuế', giamtru: 'Giảm trừ' };
+const DEDUCTION_KINDS = { tuthien: 'Từ thiện', yte: 'Y tế', giaoduc: 'Học phí', huutri: 'Hưu trí tự nguyện' };
 
-const TASK_TYPES = {
-  'cong-viec': { label: 'Công việc',   color: 'BLUE' },
-  'su-kien':   { label: 'Sự kiện',     color: 'MAUVE' },
-  'ca-nhan':   { label: 'Cá nhân',     color: 'GREEN' },
-  'hoc-tap':   { label: 'Học tập',     color: 'CYAN' },
-  'doi-tac':   { label: 'Gặp đối tác', color: 'RED' },
-  'lich-hen':  { label: 'Lịch hẹn',    color: 'YELLOW' },
-  'tiec-tung': { label: 'Tiệc tùng',   color: 'ORANGE' },
-};
+const MAX_AMOUNT = 1e12;   // chặn số nhập nhầm (1.000 tỷ)
+const MAX_TEXT = 200;
 
 const SHEETS = {
-  income:   { name: 'ThuNhap',  cols: ['id', 'createdAt', 'date', 'content', 'amount', 'category', 'insurance', 'withheld', 'note'] },
-  tasks:    { name: 'CongViec', cols: ['id', 'createdAt', 'title', 'type', 'start', 'end', 'allDay', 'location', 'note', 'calendarEventId', 'reminderSent'] },
+  income:   { name: 'ThuNhap',  cols: ['id', 'createdAt', 'date', 'content', 'amount', 'category', 'insurance', 'withheld', 'note', 'kind'] },
   settings: { name: 'CaiDat',   cols: ['key', 'value'] },
-  summary:  { name: 'TongKet',  cols: ['year', 'wage', 'insurance', 'deduction', 'taxable', 'estimatedTax', 'withheld', 'balance', 'business', 'exempt', 'archivedAt'] },
+  summary:  { name: 'TongKet',  cols: ['year', 'wage', 'insurance', 'deduction', 'taxable', 'estimatedTax', 'withheld', 'balance', 'business', 'exempt', 'archivedAt', 'otherDeduction', 'businessTax'] },
 };
 
 /* ===================== WEB API ===================== */
 function doGet() {
-  return json_({ ok: true, app: 'tro-ly-ca-nhan', time: new Date().toISOString() });
+  return json_({ ok: true, app: 'thu-ky-kiet', time: new Date().toISOString() });
 }
 
 function doPost(e) {
   try {
     const req = JSON.parse((e && e.postData && e.postData.contents) || '{}');
-    if (req.token !== CONFIG.API_TOKEN) return json_({ ok: false, error: 'Sai mã truy cập (token).' });
-    const handler = HANDLERS[req.action];
+    if (!safeEqual_(String(req.token || ''), String(CONFIG.API_TOKEN))) return json_({ ok: false, error: 'Sai mã truy cập (token).' });
+    const handler = Object.prototype.hasOwnProperty.call(HANDLERS, req.action) ? HANDLERS[req.action] : null;
     if (!handler) throw new Error('Hành động không hợp lệ: ' + req.action);
     const lock = LockService.getScriptLock();
     lock.waitLock(20000);
@@ -86,43 +79,64 @@ const HANDLERS = {
   bootstrap: function () {
     return {
       incomes: readAll_(SHEETS.income).map(incomeOut_),
-      tasks: readAll_(SHEETS.tasks).map(taskOut_),
       settings: { dependents: Number(getSetting_('dependents') || 0) },
       sheetUrl: ss_().getUrl(),
     };
   },
   saveSettings: function (d) {
-    const deps = Math.max(0, Math.floor(Number(d.dependents) || 0));
+    const deps = Math.min(20, Math.max(0, Math.floor(Number(d.dependents) || 0)));
     setSetting_('dependents', deps);
     return { dependents: deps };
   },
-  addIncome: addIncome_,
+  addIncome: function (d) { return saveIncome_(d, null); },
+  updateIncome: function (d) {
+    if (!d.id) throw new Error('Thiếu id.');
+    return saveIncome_(d, String(d.id));
+  },
   deleteIncome: function (d) { deleteRowById_(SHEETS.income, d.id); return { id: d.id }; },
-  addTask: addTask_,
-  deleteTask: deleteTask_,
 };
 
 /* ===================== THU NHẬP & THUẾ ===================== */
-function addIncome_(d) {
+function cleanIncome_(d) {
   const amount = Math.round(Number(d.amount));
-  if (!(amount > 0)) throw new Error('Số tiền không hợp lệ.');
+  if (!(amount > 0) || amount > MAX_AMOUNT) throw new Error('Số tiền không hợp lệ.');
   if (!INCOME_CATS[d.category]) throw new Error('Loại thu nhập không hợp lệ.');
-  const content = String(d.content || '').trim() || INCOME_SHORT[d.category]; // nội dung không bắt buộc
-  const date = parseDate_(d.date);
-  const year = date.getFullYear();
+  const kind = d.category === 'giamtru' ? (DEDUCTION_KINDS[d.kind] ? d.kind : 'tuthien') : '';
+  const fallback = d.category === 'giamtru' ? DEDUCTION_KINDS[kind] : INCOME_SHORT[d.category];
+  const money = function (v) { const n = Math.round(Number(v) || 0); return Math.min(MAX_AMOUNT, Math.max(0, n)); };
+  const wageLike = d.category === 'luong' || d.category === 'vanglai';
+  const withheld = wageLike ? money(d.withheld) : 0;
+  if (withheld > amount) throw new Error('Thuế đã trừ không thể lớn hơn số tiền.');
+  return {
+    date: parseDate_(d.date),
+    content: safeText_(String(d.content || '').trim().slice(0, MAX_TEXT) || fallback), // nội dung không bắt buộc
+    amount: amount,
+    category: d.category,
+    insurance: d.category === 'luong' ? money(d.insurance) : 0,
+    withheld: withheld,
+    note: safeText_(String(d.note || '').slice(0, MAX_TEXT)),
+    kind: kind,
+  };
+}
 
+/** Thêm (id = null) hoặc sửa 1 khoản; gửi mail cảnh báo nếu chạm mốc. */
+function saveIncome_(d, id) {
+  const c = cleanIncome_(d);
+  const year = c.date.getFullYear();
+  const sh = sheet_(SHEETS.income);
+  let old = null;
+  if (id) {
+    old = readAll_(SHEETS.income).filter(function (r) { return r.id === id; })[0];
+    if (!old) throw new Error('Không tìm thấy khoản cần sửa.');
+  }
   const before = computeSummary_(year);
-  const row = [
-    uid_(), new Date(), date, content, amount, d.category,
-    Math.max(0, Math.round(Number(d.insurance) || 0)),
-    Math.max(0, Math.round(Number(d.withheld) || 0)),
-    String(d.note || ''),
-  ];
-  sheet_(SHEETS.income).appendRow(row);
+  const row = [id || uid_(), old ? old.createdAt : new Date(), c.date, c.content, c.amount, c.category, c.insurance, c.withheld, c.note, c.kind];
+  if (old) sh.getRange(old._row, 1, 1, row.length).setValues([row]);
+  else sh.appendRow(row);
   const after = computeSummary_(year);
 
   let alertSent = false;
-  try { alertSent = maybeAlert_(before, after, d.category, content, amount); } catch (err) { console.error(err); }
+  try { alertSent = maybeAlert_(before, after, c.category, c.content, c.amount); } catch (err) { console.error(err); }
   return { income: incomeOut_(rowToObj_(SHEETS.income.cols, row)), alertSent: alertSent };
 }
 
@@ -133,24 +147,36 @@ function computeSummary_(year) {
 }
 
 function calcTax_(rows, deps, year) {
-  let wage = 0, insurance = 0, withheld = 0, business = 0, exempt = 0;
+  deps = Math.max(0, Math.floor(Number(deps) || 0));
+  let wage = 0, casual = 0, insurance = 0, withheld = 0, business = 0, exempt = 0;
+  const other = { tuthien: 0, yte: 0, giaoduc: 0, huutri: 0 };
   rows.forEach(function (r) {
     const a = Number(r.amount) || 0;
-    if (r.category === 'luong' || r.category === 'vanglai') { wage += a; insurance += Number(r.insurance) || 0; }
-    else if (r.category === 'kinhdoanh') business += a;
+    if (r.category === 'luong' || r.category === 'vanglai') {
+      wage += a;
+      if (r.category === 'vanglai') casual += a;
+      insurance += Number(r.insurance) || 0;
+      withheld += Number(r.withheld) || 0;
+    } else if (r.category === 'kinhdoanh') business += a;
+    else if (r.category === 'giamtru') other[TAX.deductionCaps[r.kind] ? r.kind : 'tuthien'] += a;
     else exempt += a;
-    withheld += Number(r.withheld) || 0;
   });
-  const deduction = TAX.personal + deps * TAX.dependent;
+  let otherDeduction = 0, otherRaw = 0;
+  Object.keys(other).forEach(function (k) { otherRaw += other[k]; otherDeduction += Math.min(other[k], TAX.deductionCaps[k]); });
+  const familyDeduction = TAX.personal + deps * TAX.dependent;
+  const deduction = familyDeduction + otherDeduction;
   const net = Math.max(0, wage - insurance);
   const taxable = Math.max(0, net - deduction);
   const estimatedTax = progressive_(taxable);
   return {
-    year: year, deps: deps, wage: wage, insurance: insurance, net: net, deduction: deduction,
-    taxable: taxable, pct: deduction ? (net / deduction) * 100 : 0, remaining: Math.max(0, deduction - net),
-    estimatedTax: estimatedTax, withheld: withheld, balance: estimatedTax - withheld,
+    year: year, deps: deps, wage: wage, casual: casual, insurance: insurance, net: net,
+    familyDeduction: familyDeduction, otherDeduction: otherDeduction, otherRaw: otherRaw, deduction: deduction,
+    taxable: taxable, estimatedTax: estimatedTax, withheld: withheld, balance: estimatedTax - withheld,
+    pct: (net / deduction) * 100, remaining: Math.max(0, deduction - net),
     business: business, businessPct: (business / TAX.businessThreshold) * 100,
-    businessRemaining: Math.max(0, TAX.businessThreshold - business), exempt: exempt, count: rows.length,
+    businessRemaining: Math.max(0, TAX.businessThreshold - business),
+    businessTax: Math.round(Math.max(0, business - TAX.businessThreshold) * TAX.businessRate),
+    exempt: exempt, count: rows.length,
   };
 }
 
@@ -181,7 +207,7 @@ function maybeAlert_(before, after, category, content, amount) {
   const html =
     '<div style="font-family:Roboto,Arial,sans-serif;max-width:560px;margin:auto;border-radius:14px;overflow:hidden;border:1px solid #DBEDFF">' +
     '<div style="background:linear-gradient(135deg,#0A84FF,#003B8E);color:#fff;padding:18px 22px">' +
-    '<div style="font-size:12px;letter-spacing:2px;opacity:.85">TRỢ LÝ CÁ NHÂN · THUẾ TNCN ' + s.year + '</div>' +
+    '<div style="font-size:12px;letter-spacing:2px;opacity:.85">THƯ KÝ KIỆT · THUẾ TNCN ' + s.year + '</div>' +
     '<div style="font-size:22px;font-weight:800;margin-top:6px">Đã dùng ' + s.pct.toFixed(1) + '% mức giảm trừ</div></div>' +
     '<div style="padding:22px">' +
     '<div style="font-size:20px;font-weight:800;color:' + color + ';line-height:1.35">' + headline + '</div>' +
@@ -190,7 +216,7 @@ function maybeAlert_(before, after, category, content, amount) {
     '<table style="width:100%;font-size:14px;border-collapse:collapse">' +
     row_('Khoản vừa nhập', escape_(content) + ' – <b>' + money_(amount) + '</b>') +
     row_('Thu nhập chịu thuế (sau BH)', money_(s.net)) +
-    row_('Mức giảm trừ cả năm', money_(s.deduction) + ' (' + s.deps + ' người phụ thuộc)') +
+    row_('Mức giảm trừ cả năm', money_(s.deduction) + ' (' + s.deps + ' người phụ thuộc' + (s.otherDeduction ? ', giảm trừ khác ' + money_(s.otherDeduction) : '') + ')') +
     row_('Thuế ước tính cả năm', money_(s.estimatedTax)) +
     row_('Thuế đã bị khấu trừ', money_(s.withheld)) +
     row_(s.balance >= 0 ? 'Ước tính phải nộp thêm' : 'Ước tính được hoàn', money_(Math.abs(s.balance))) +
@@ -203,107 +229,26 @@ function maybeAlert_(before, after, category, content, amount) {
     to: CONFIG.ALERT_EMAIL,
     subject: (over ? '🔴 ' : s.pct >= 80 ? '🟠 ' : '🔵 ') + 'Thuế TNCN: ' + headline,
     htmlBody: html,
-    name: 'Trợ lý ' + CONFIG.OWNER_NAME,
+    name: 'Thư ký ' + CONFIG.OWNER_NAME,
   });
   return true;
 }
 
-/* ===================== CÔNG VIỆC ===================== */
-function addTask_(d) {
-  const title = String(d.title || '').trim();
-  if (!title) throw new Error('Thiếu tên công việc.');
-  const type = TASK_TYPES[d.type] ? d.type : 'cong-viec';
-  const label = TASK_TYPES[type].label;
-  const allDay = !!d.allDay;
-  const start = allDay ? parseDate_(d.date) : parseDateTime_(d.date, d.time);
-  const end = new Date(start.getTime());
-  if (allDay) end.setDate(end.getDate() + 1);
-  else end.setTime(start.getTime() + Math.max(15, Number(d.duration) || 60) * 60000);
-  const location = String(d.location || '');
-  const note = String(d.note || '');
-  const description = (note ? note + '\n\n' : '') + 'Loại: ' + label + '\n— Tạo bởi Trợ lý ' + CONFIG.OWNER_NAME;
-
-  const result = { calendar: false, errors: [] };
-  let eventId = '';
-  try {
-    const cal = CalendarApp.getDefaultCalendar();
-    const evTitle = '[' + label + '] ' + title;
-    const ev = allDay
-      ? cal.createAllDayEvent(evTitle, start, { description: description, location: location })
-      : cal.createEvent(evTitle, start, end, { description: description, location: location });
-    try { ev.setColor(CalendarApp.EventColor[TASK_TYPES[type].color]); } catch (e) { /* bỏ qua */ }
-    ev.removeAllReminders();
-    ev.addPopupReminder(120);
-    ev.addPopupReminder(15);
-    eventId = ev.getId();
-    result.calendar = true;
-  } catch (err) { result.errors.push('Calendar: ' + err.message); }
-
-  const row = [uid_(), new Date(), title, type, start, end, allDay, location, note, eventId, false];
-  sheet_(SHEETS.tasks).appendRow(row);
-
-  // Nếu công việc diễn ra trong vòng 2 tiếng tới: nhắc ngay
-  try { sendReminders(); } catch (err) { console.error(err); }
-
-  return { task: taskOut_(rowToObj_(SHEETS.tasks.cols, row)), result: result };
-}
-
-function deleteTask_(d) {
-  const t = readAll_(SHEETS.tasks).filter(function (r) { return r.id === d.id; })[0];
-  if (!t) throw new Error('Không tìm thấy công việc.');
-  if (t.calendarEventId) {
-    try { const ev = CalendarApp.getDefaultCalendar().getEventById(t.calendarEventId); if (ev) ev.deleteEvent(); } catch (e) { console.error(e); }
-  }
-  sheet_(SHEETS.tasks).deleteRow(t._row);
-  return { id: d.id };
-}
-
-/* Chạy mỗi 10 phút: gửi mail nhắc trước 2 tiếng */
-function sendReminders() {
-  const now = Date.now();
-  const sh = sheet_(SHEETS.tasks);
-  const col = SHEETS.tasks.cols.indexOf('reminderSent') + 1;
-  readAll_(SHEETS.tasks).forEach(function (t) {
-    if (t.reminderSent === true || String(t.reminderSent).toUpperCase() === 'TRUE' || t.reminderSent === 'Bỏ qua') return;
-    const start = toDate_(t.start);
-    const diff = start.getTime() - now;
-    if (diff < -5 * 60000) { sh.getRange(t._row, col).setValue('Bỏ qua'); return; }
-    if (diff > 2 * 3600000) return;
-
-    const label = (TASK_TYPES[t.type] || TASK_TYPES['cong-viec']).label;
-    const when = t.allDay === true
-      ? 'Cả ngày ' + Utilities.formatDate(start, TZ, 'dd/MM/yyyy')
-      : Utilities.formatDate(start, TZ, "HH:mm 'ngày' dd/MM/yyyy");
-    const html =
-      '<div style="font-family:Roboto,Arial,sans-serif;max-width:520px;margin:auto;border-radius:14px;overflow:hidden;border:1px solid #DBEDFF">' +
-      '<div style="background:#0A84FF;color:#fff;padding:14px 20px;font-size:12px;letter-spacing:2px">⏰ NHẮC LỊCH · ' + escape_(label.toUpperCase()) + '</div>' +
-      '<div style="padding:20px"><div style="font-size:22px;font-weight:800;color:#0D0D0D">' + escape_(t.title) + '</div>' +
-      '<div style="font-size:17px;margin-top:8px;color:#003B8E"><b>' + when + '</b></div>' +
-      (t.location ? '<div style="margin-top:6px;color:#344054">📍 ' + escape_(t.location) + '</div>' : '') +
-      (t.note ? '<div style="margin-top:10px;color:#667085">' + escape_(t.note) + '</div>' : '') +
-      '</div></div>';
-    MailApp.sendEmail({
-      to: CONFIG.ALERT_EMAIL,
-      subject: '⏰ ' + label + ': ' + t.title + ' – ' + when,
-      htmlBody: html,
-      name: 'Trợ lý ' + CONFIG.OWNER_NAME,
-    });
-    sh.getRange(t._row, col).setValue(true);
-  });
-}
-
 /* ===================== CUỐI NĂM: LƯU TRỮ ===================== */
 /* Chạy mỗi ngày lúc 0h: dòng thu nhập thuộc năm cũ → tab ThuNhap_<năm>, xoá khỏi tab chính,
-   ghi dòng tổng kết vào tab TongKet và gửi mail tổng kết năm. */
+   ghi dòng tổng kết vào tab TongKet và gửi mail tổng kết năm. Chạy lại nhiều lần không sinh trùng. */
 function yearEndRollover() {
   const ss = ss_();
   const sh = sheet_(SHEETS.income);
   const values = sh.getDataRange().getValues();
-  const head = values.shift();
+  values.shift();
+  const head = SHEETS.income.cols;
   const currentYear = new Date().getFullYear();
   const keep = [], byYear = {};
   values.forEach(function (r) {
     if (r[0] === '') return;
+    r = r.slice(0, head.length);
+    while (r.length < head.length) r.push('');
     const y = toDate_(r[2]).getFullYear();
     if (y < currentYear) (byYear[y] = byYear[y] || []).push(r); else keep.push(r);
   });
@@ -320,21 +265,23 @@ function yearEndRollover() {
     formatIncomeSheet_(arch);
 
     const s = calcTax_(rows.map(function (r) { return rowToObj_(head, r); }), deps, Number(y));
-    sheet_(SHEETS.summary).appendRow([Number(y), s.wage, s.insurance, s.deduction, s.taxable, s.estimatedTax, s.withheld, s.balance, s.business, s.exempt, new Date()]);
+    sheet_(SHEETS.summary).appendRow([Number(y), s.wage, s.insurance, s.deduction, s.taxable, s.estimatedTax, s.withheld, s.balance, s.business, s.exempt, new Date(), s.otherDeduction, s.businessTax]);
     MailApp.sendEmail({
       to: CONFIG.ALERT_EMAIL,
       subject: '📊 Tổng kết thu nhập & thuế TNCN năm ' + y,
       htmlBody: '<div style="font-family:Roboto,Arial,sans-serif"><h2 style="color:#003B8E">Tổng kết năm ' + y + '</h2><table style="font-size:14px">' +
-        row_('Thu nhập chịu thuế (sau BH)', money_(s.net)) + row_('Giảm trừ gia cảnh', money_(s.deduction)) +
+        row_('Thu nhập chịu thuế (sau BH)', money_(s.net)) + row_('Giảm trừ gia cảnh', money_(s.familyDeduction)) +
+        (s.otherDeduction ? row_('Giảm trừ khác (từ thiện, y tế, học phí…)', money_(s.otherDeduction)) : '') +
         row_('Thu nhập tính thuế', money_(s.taxable)) + row_('Thuế phải nộp cả năm (ước tính)', money_(s.estimatedTax)) +
         row_('Đã bị khấu trừ', money_(s.withheld)) + row_(s.balance >= 0 ? 'Phải nộp thêm khi quyết toán' : 'Được hoàn', money_(Math.abs(s.balance))) +
-        row_('Doanh thu kinh doanh', money_(s.business)) + row_('Thu nhập không chịu thuế', money_(s.exempt)) +
-        '</table><p>Dữ liệu đã được lưu vào tab <b>' + name + '</b>: <a href="' + ss.getUrl() + '">mở Google Sheet</a>. Hạn quyết toán thuế TNCN tự quyết toán: ngày cuối tháng thứ 4 của năm sau.</p></div>',
-      name: 'Trợ lý ' + CONFIG.OWNER_NAME,
+        row_('Doanh thu kinh doanh', money_(s.business)) + (s.businessTax ? row_('Thuế kinh doanh ước tính', money_(s.businessTax)) : '') +
+        row_('Thu nhập không chịu thuế', money_(s.exempt)) +
+        '</table><p>Dữ liệu đã được lưu vào tab <b>' + name + '</b>: <a href="' + ss.getUrl() + '">mở Google Sheet</a>. Hạn tự quyết toán thuế TNCN: cuối tháng 4 năm ' + (Number(y) + 1) + '.</p></div>',
+      name: 'Thư ký ' + CONFIG.OWNER_NAME,
     });
   });
 
-  sh.getRange(2, 1, Math.max(1, sh.getLastRow() - 1), head.length).clearContent();
+  sh.getRange(2, 1, Math.max(1, sh.getLastRow() - 1), Math.max(head.length, sh.getLastColumn())).clearContent();
   if (keep.length) sh.getRange(2, 1, keep.length, head.length).setValues(keep);
 }
 
@@ -346,7 +293,7 @@ function setup() {
   if (id) {
     ss = SpreadsheetApp.openById(id);
   } else {
-    ss = SpreadsheetApp.create('TRỢ LÝ CÁ NHÂN – Dữ liệu');
+    ss = SpreadsheetApp.create('THƯ KÝ KIỆT – Thuế TNCN');
     id = ss.getId();
     props.setProperty('SHEET_ID', id);
     try {
@@ -361,14 +308,13 @@ function setup() {
     if ((n === 'Sheet1' || n === 'Trang tính1') && s.getLastRow() === 0 && ss.getSheets().length > 1) ss.deleteSheet(s);
   });
   formatIncomeSheet_(sheet_(SHEETS.income));
-  sheet_(SHEETS.tasks).getRange('E:F').setNumberFormat('dd/MM/yyyy HH:mm');
 
+  // Chỉ còn 1 trigger: lưu trữ cuối năm (xoá cả trigger nhắc lịch của bản cũ nếu có)
   ScriptApp.getProjectTriggers().forEach(function (t) { ScriptApp.deleteTrigger(t); });
-  ScriptApp.newTrigger('sendReminders').timeBased().everyMinutes(10).create();
   ScriptApp.newTrigger('yearEndRollover').timeBased().everyDays(1).atHour(0).inTimezone(TZ).create();
 
-  MailApp.sendEmail(CONFIG.ALERT_EMAIL, '✅ Trợ lý ' + CONFIG.OWNER_NAME + ' đã cài đặt xong',
-    'Google Sheet dữ liệu: ' + ss.getUrl() + '\nNhắc lịch: mỗi 10 phút kiểm tra, gửi trước 2 tiếng.\nLưu trữ cuối năm: tự động lúc 0h mỗi ngày (chỉ chạy khi có dữ liệu năm cũ).');
+  MailApp.sendEmail(CONFIG.ALERT_EMAIL, '✅ Thư ký ' + CONFIG.OWNER_NAME + ' đã cài đặt xong',
+    'Google Sheet dữ liệu thuế: ' + ss.getUrl() + '\nMail cảnh báo khi thu nhập chạm 50/70/80/90/100% mức giảm trừ.\nLưu trữ cuối năm: tự động lúc 0h mỗi ngày (chỉ chạy khi có dữ liệu năm cũ).');
   console.log('Sheet: ' + ss.getUrl());
   return ss.getUrl();
 }
@@ -394,7 +340,7 @@ function sheet_(def) {
     sh.appendRow(def.cols);
     styleHeader_(sh, def.cols.length);
   } else if (sh.getLastColumn() < def.cols.length) {
-    // schema mới thêm cột → bổ sung tiêu đề còn thiếu
+    // schema mới thêm cột vào cuối → bổ sung tiêu đề còn thiếu
     sh.getRange(1, 1, 1, def.cols.length).setValues([def.cols]);
     styleHeader_(sh, def.cols.length);
   }
@@ -430,7 +376,7 @@ function readAll_(def) {
 
 function rowToObj_(cols, r) {
   const o = {};
-  cols.forEach(function (c, j) { o[c] = r[j]; });
+  cols.forEach(function (c, j) { o[c] = r[j] === undefined ? '' : r[j]; });
   return o;
 }
 
@@ -453,18 +399,8 @@ function setSetting_(key, value) {
 
 function incomeOut_(r) {
   return {
-    id: r.id, date: fmtDate_(r.date), content: r.content, amount: Number(r.amount) || 0, category: r.category,
-    insurance: Number(r.insurance) || 0, withheld: Number(r.withheld) || 0, note: r.note || '',
-  };
-}
-
-function taskOut_(r) {
-  const start = toDate_(r.start), end = toDate_(r.end);
-  return {
-    id: r.id, title: r.title, type: r.type, allDay: r.allDay === true,
-    start: Utilities.formatDate(start, TZ, "yyyy-MM-dd'T'HH:mm"), end: Utilities.formatDate(end, TZ, "yyyy-MM-dd'T'HH:mm"),
-    location: r.location || '', note: r.note || '', reminderSent: String(r.reminderSent),
-    calendar: !!r.calendarEventId,
+    id: r.id, date: fmtDate_(r.date), content: String(r.content).replace(/^'(?=[=+\-@])/, ''), amount: Number(r.amount) || 0, category: r.category,
+    insurance: Number(r.insurance) || 0, withheld: Number(r.withheld) || 0, note: r.note || '', kind: r.kind || '',
   };
 }
 
@@ -473,15 +409,19 @@ function parseDate_(s) {
   if (!m) throw new Error('Ngày không hợp lệ: ' + s);
   const d = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
   if (d.getMonth() !== Number(m[2]) - 1 || d.getDate() !== Number(m[3])) throw new Error('Ngày không tồn tại: ' + s);
+  if (d.getFullYear() < 2020 || d.getFullYear() > 2100) throw new Error('Năm không hợp lệ: ' + s);
   return d;
 }
 
-function parseDateTime_(d, t) {
-  const date = parseDate_(d);
-  const m = /^(\d{1,2}):(\d{2})$/.exec(String(t || ''));
-  if (!m || Number(m[1]) > 23 || Number(m[2]) > 59) throw new Error('Giờ không hợp lệ: ' + t);
-  date.setHours(Number(m[1]), Number(m[2]), 0, 0);
-  return date;
+/* Chặn chèn công thức vào Google Sheet (=, +, -, @ ở đầu chuỗi) */
+function safeText_(s) { return /^[=+\-@]/.test(s) ? "'" + s : s; }
+
+/* So sánh mã truy cập không lộ thời gian */
+function safeEqual_(a, b) {
+  if (a.length !== b.length) return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i++) diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  return diff === 0;
 }
 
 function toDate_(v) { return v instanceof Date ? v : new Date(v); }
@@ -489,5 +429,5 @@ function fmtDate_(v) { return Utilities.formatDate(toDate_(v), TZ, 'yyyy-MM-dd')
 function uid_() { return Utilities.getUuid().slice(0, 8) + Date.now().toString(36); }
 function money_(n) { return Math.round(n).toString().replace(/\B(?=(\d{3})+(?!\d))/g, '.') + ' đ'; }
 function row_(k, v) { return '<tr><td style="padding:6px 0;color:#667085">' + k + '</td><td style="padding:6px 0;text-align:right;color:#0D0D0D">' + v + '</td></tr>'; }
-function escape_(s) { return String(s).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); }
+function escape_(s) { return String(s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
 function json_(o) { return ContentService.createTextOutput(JSON.stringify(o)).setMimeType(ContentService.MimeType.JSON); }

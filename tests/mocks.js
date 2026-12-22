@@ -2,22 +2,29 @@
  * Chỉ mô phỏng đúng phần API mà Code.gs dùng. Biến window.__mock giữ trạng thái để test kiểm tra. */
 (function () {
   'use strict';
-  const M = (window.__mock = { sheets: {}, props: {}, mails: [], events: {}, triggers: [], seq: 0 });
+  const M = (window.__mock = { sheets: {}, props: {}, mails: [], triggers: [], formulas: [], seq: 0 });
   M.reset = function () {
-    M.sheets = {}; M.props = {}; M.mails = []; M.events = {}; M.triggers = []; M.seq = 0;
+    M.sheets = {}; M.props = {}; M.mails = []; M.triggers = []; M.formulas = []; M.seq = 0;
   };
   const id = (p) => p + '_' + (++M.seq);
 
   /* ---------- Spreadsheet ---------- */
   const chain = () => new Proxy({}, { get: (t, k) => (k === 'then' ? undefined : () => chain()) });
 
+  // Giống Google Sheet: chuỗi bắt đầu bằng ' được lưu thành chữ (bỏ dấu '), chuỗi bắt đầu bằng = thành công thức
+  function store(v) {
+    if (typeof v !== 'string') return v;
+    if (v[0] === "'") return v.slice(1);
+    if (v[0] === '=') M.formulas.push(v);
+    return v;
+  }
   function makeSheet(name) {
     const sh = { name: name, data: [] };
     const width = () => sh.data.reduce((m, r) => Math.max(m, r.length), 0);
     const cell = (r, c) => { while (sh.data.length < r) sh.data.push([]); const row = sh.data[r - 1]; while (row.length < c) row.push(''); return row; };
     sh.api = {
       getName: () => sh.name,
-      appendRow: (row) => { sh.data.push(row.slice()); return sh.api; },
+      appendRow: (row) => { sh.data.push(row.map(store)); return sh.api; },
       getLastRow: () => sh.data.length,
       getLastColumn: () => width(),
       setFrozenRows: () => sh.api,
@@ -32,10 +39,10 @@
         if (typeof a === 'string') return chain(); // 'C:C' … chỉ dùng để định dạng
         const row = a, col = b, nr = c || 1, nc = d || 1;
         const rng = {
-          setValue: (v) => { cell(row, col)[col - 1] = v; return rng; },
+          setValue: (v) => { cell(row, col)[col - 1] = store(v); return rng; },
           setValues: (vals) => {
             if (vals.length !== nr || vals[0].length !== nc) throw new Error('setValues: kích thước không khớp');
-            vals.forEach((r, i) => r.forEach((v, j) => { cell(row + i, col + j)[col + j - 1] = v; }));
+            vals.forEach((r, i) => r.forEach((v, j) => { cell(row + i, col + j)[col + j - 1] = store(v); }));
             return rng;
           },
           clearContent: () => {
@@ -97,28 +104,6 @@
     sendEmail: function (a, b, c) {
       M.mails.push(typeof a === 'object' ? Object.assign({}, a) : { to: a, subject: b, body: c });
     },
-  };
-
-  /* ---------- Calendar ---------- */
-  function makeEvent(title, start, end, opts, allDay) {
-    const eid = id('ev') + '@google.com';
-    const ev = { id: eid, title, start, end, allDay, opts: opts || {}, color: null, reminders: [] };
-    M.events[eid] = ev;
-    return {
-      getId: () => eid,
-      setColor: (c) => { if (c === undefined) throw new Error('màu không hợp lệ'); ev.color = c; },
-      removeAllReminders: () => { ev.reminders = []; },
-      addPopupReminder: (m) => { ev.reminders.push(m); },
-      deleteEvent: () => { delete M.events[eid]; },
-    };
-  }
-  window.CalendarApp = {
-    EventColor: { PALE_BLUE: '1', PALE_GREEN: '2', MAUVE: '3', PALE_RED: '4', YELLOW: '5', ORANGE: '6', CYAN: '7', GRAY: '8', BLUE: '9', GREEN: '10', RED: '11' },
-    getDefaultCalendar: () => ({
-      createEvent: (t, s, e, o) => makeEvent(t, s, e, o, false),
-      createAllDayEvent: (t, s, o) => makeEvent(t, s, null, o, true),
-      getEventById: (i) => (M.events[i] ? { deleteEvent: () => { delete M.events[i]; } } : null),
-    }),
   };
 
   /* ---------- Script / Drive / Utilities ---------- */
